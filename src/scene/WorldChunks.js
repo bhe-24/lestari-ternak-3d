@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { inPenRect, WORKSHOP_POS } from './layout.js';
+import { getTerrainHeight } from './terrain.js';
 import { REGIONS } from '../data/content.js';
 
 export const CHUNK_SIZE = 16;
@@ -212,7 +213,7 @@ export class WorldChunkManager {
 
   _addTree(group, x, z, scale = 1) {
     const t = new THREE.Group();
-    t.position.set(x, 0, z);
+    t.position.set(x, getTerrainHeight(x, z), z);
     const trunk = new THREE.Mesh(
       this._geo('trunk', () => new THREE.CylinderGeometry(0.24, 0.36, 2.5, 8)),
       this._mat(0x70492c, 0.92)
@@ -242,7 +243,7 @@ export class WorldChunkManager {
 
   _addPalm(group, x, z, scale = 1) {
     const g = new THREE.Group();
-    g.position.set(x, 0, z);
+    g.position.set(x, getTerrainHeight(x, z), z);
     const trunkMat = this._mat(0x8d6947, 0.9);
     const segGeo = this._geo('palm_seg', () => new THREE.CylinderGeometry(0.18, 0.24, 0.92, 7));
     for (let i = 0; i < 6; i++) {
@@ -273,7 +274,7 @@ export class WorldChunkManager {
 
   _addSaung(group, x, z, rotY = 0) {
     const g = new THREE.Group();
-    g.position.set(x, 0, z);
+    g.position.set(x, getTerrainHeight(x, z), z);
     g.rotation.y = rotY;
     const bamboo = this._mat(0xc29354, 0.85);
     const roofMat = this._mat(0x9b5a2e, 0.88);
@@ -298,24 +299,33 @@ export class WorldChunkManager {
   }
 
   _addPathStrip(group, x, z, w, d) {
-    const p = new THREE.Mesh(
-      new THREE.BoxGeometry(w, 0.035, d),
-      this._mat(0xc7a272, 0.96)
-    );
-    p.position.set(x, 0.018, z);
+    const segW = w >= d ? 8 : 2;
+    const segD = d > w ? 8 : 2;
+    const geo = new THREE.PlaneGeometry(w, d, segW, segD);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const wx = x + pos.getX(i);
+      const wz = z + pos.getZ(i);
+      pos.setY(i, getTerrainHeight(wx, wz) + 0.042);
+    }
+    geo.computeVertexNormals();
+    const p = new THREE.Mesh(geo, this._mat(0xc7a272, 0.96));
+    p.position.set(x, 0, z);
     p.receiveShadow = true;
     group.add(p);
   }
 
   _addSignMarker(group, x, z, colorHex = 0x1e5631) {
+    const y0 = getTerrainHeight(x, z);
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 1.25, 7), this._mat(0x7c532f, 0.9));
-    post.position.set(x, 0.62, z);
+    post.position.set(x, y0 + 0.62, z);
     post.castShadow = true;
     const board = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.52, 0.1), this._mat(colorHex, 0.72));
-    board.position.set(x, 1.32, z);
+    board.position.set(x, y0 + 1.32, z);
     board.castShadow = true;
     const border = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.6, 0.06), this._mat(0xfbf8f0, 0.8));
-    border.position.set(x, 1.32, z - 0.01);
+    border.position.set(x, y0 + 1.32, z - 0.01);
     group.add(post, border, board);
   }
 
@@ -324,18 +334,7 @@ export class WorldChunkManager {
     const { cx, cz, center } = chunk;
     const rng = seededRandom((cx + 11) * 73856093 ^ (cz + 17) * 19349663);
 
-    // Subtle ground patch tint per chunk so terrain feels organic & alive
-    if (cx !== 0 || cz !== 0) {
-      const grassColors = [0x6ca74a, 0x67a047, 0x72ad50, 0x639c44];
-      const patch = new THREE.Mesh(
-        this._geo('chunk_ground', () => new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE)),
-        this._mat(grassColors[Math.abs(cx * 3 + cz) % grassColors.length], 0.96)
-      );
-      patch.rotation.x = -Math.PI / 2;
-      patch.position.set(center.x, 0.005, center.z);
-      patch.receiveShadow = true;
-      group.add(patch);
-    }
+    // Ground meadow/hill/snow coloring is already rendered seamlessly on FarmScene's 72x72 vertex-colored terrain mesh.
 
     // Special landmark chunks
     if (cx === 0 && cz === 0) {
@@ -420,7 +419,7 @@ export class WorldChunkManager {
       // Bukit Berangin — Pos Kesehatan drh. Sari + Kincir Angin 3D
       this._addPathStrip(group, 1.8, -20.5, 2.2, 9.0);
       const clinic = new THREE.Group();
-      clinic.position.set(2.0, 0, -28.0);
+      clinic.position.set(2.0, getTerrainHeight(2.0, -28.0), -28.0);
       const walls = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.9, 4.0), this._mat(0xfaf8f2, 0.78));
       walls.position.y = 1.45;
       walls.castShadow = true;
@@ -446,9 +445,9 @@ export class WorldChunkManager {
       group.add(clinic);
       this._addSignMarker(group, 4.6, -24.2, 0xc62828);
 
-      // 3D Windmill (Kincir Angin)
+      // 3D Windmill (Kincir Angin) atop Bukit Berangin
       const mill = new THREE.Group();
-      mill.position.set(-4.5, 0, -31.0);
+      mill.position.set(-4.5, getTerrainHeight(-4.5, -31.0), -31.0);
       const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.35, 6.2, 8), this._mat(0xeae2d2, 0.85));
       tower.position.y = 3.1;
       tower.castShadow = true;
@@ -473,7 +472,7 @@ export class WorldChunkManager {
     } else if (cx === -1 && cz === 2) {
       // Pasar Cerah — Warung Koperasi + extra colorful market awnings
       const stall = new THREE.Group();
-      stall.position.set(-14.5, 0, 24.8);
+      stall.position.set(-14.5, getTerrainHeight(-14.5, 24.8), 24.8);
       const base = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.0, 2.6), this._mat(0x9a6b3e, 0.88));
       base.position.y = 0.5;
       base.castShadow = true;
@@ -504,7 +503,7 @@ export class WorldChunkManager {
       // Extra market tents
       [{ x: -19.8, z: 27.6, c: 0x2d6a4f }, { x: -10.8, z: 28.4, c: 0xb24a2f }].forEach((t) => {
         const tent = new THREE.Group();
-        tent.position.set(t.x, 0, t.z);
+        tent.position.set(t.x, getTerrainHeight(t.x, t.z), t.z);
         const roof = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.18, 2.6), this._mat(t.c, 0.76));
         roof.position.y = 2.4;
         roof.rotation.x = 0.16;
@@ -538,22 +537,23 @@ export class WorldChunkManager {
       this._addSignMarker(group, 27.2, -20.5, 0x2a7f9e);
       this._addPalm(group, 39.0, -25.0, 1.15);
     } else if ((cx === 0 || cx === 1) && cz === 2) {
-      // Taman Bunga (Flower Garden) — colorful flower beds + gazebo
+      // Taman Bunga (Flower Garden) — colorful flower beds + gazebo atop gentle hill
       const beds = cx === 0 ? [[4, 34], [4, 37.5]] : [[12, 33], [12, 37]];
       const cols = [0xef476f, 0xffd166, 0x9b5de5, 0xff9f1c];
       beds.forEach(([bx, bz], idx) => {
+        const by = getTerrainHeight(bx, bz);
         const frame = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.18, 1.8), this._mat(0x7c5733, 0.92));
-        frame.position.set(bx, 0.09, bz);
+        frame.position.set(bx, by + 0.09, bz);
         group.add(frame);
         for (let i = -1; i <= 1; i++) {
           const bloom = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), this._mat(cols[(idx + i + 4) % cols.length], 0.65));
-          bloom.position.set(bx + i * 1.2, 0.48, bz);
+          bloom.position.set(bx + i * 1.2, by + 0.48, bz);
           group.add(bloom);
         }
       });
       if (cx === 0) {
         const gaz = new THREE.Group();
-        gaz.position.set(8.0, 0, 33.0);
+        gaz.position.set(8.0, getTerrainHeight(8.0, 33.0), 33.0);
         const floor = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.8, 0.2, 8), this._mat(0xeae2d2, 0.85));
         floor.position.y = 0.1;
         const roof = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.8, 8), this._mat(0xc95a7e, 0.72));
@@ -569,33 +569,31 @@ export class WorldChunkManager {
         this._addSignMarker(group, 5.2, 30.8, 0xc95a7e);
       }
     } else if (cx === 2 && cz === 2) {
-      // Hutan Emas (Golden Forest) — warm amber trees + mossy boulders + berry bushes
+      // Hutan Emas (Golden Forest) — warm amber trees + berry bushes on hillside
       const goldShades = [0xd4a024, 0xc87d20, 0xe0b238];
       [[27, 26], [35, 25], [37, 32], [29, 34]].forEach(([tx, tz], i) => {
+        const ty = getTerrainHeight(tx, tz);
         const trunk = new THREE.Mesh(this._geo('trunk', () => new THREE.CylinderGeometry(0.24, 0.36, 2.5, 8)), this._mat(0x614027, 0.92));
-        trunk.position.set(tx, 1.4, tz);
+        trunk.position.set(tx, ty + 1.4, tz);
         const crown = new THREE.Mesh(this._geo('leaf_blob', () => new THREE.DodecahedronGeometry(1, 1)), this._mat(goldShades[i % 3], 0.82));
         crown.scale.setScalar(1.9);
-        crown.position.set(tx, 3.6, tz);
+        crown.position.set(tx, ty + 3.6, tz);
         crown.castShadow = true;
         group.add(trunk, crown);
       });
       [[31.5, 24.5], [33.5, 27.5]].forEach(([bx, bz]) => {
+        const by = getTerrainHeight(bx, bz);
         const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.7, 0), this._mat(0x52893c, 0.85));
-        bush.position.set(bx, 0.5, bz);
+        bush.position.set(bx, by + 0.5, bz);
         const berry = new THREE.Mesh(new THREE.SphereGeometry(0.14, 6, 6), this._mat(0xd62828, 0.5));
-        berry.position.set(bx + 0.3, 0.72, bz + 0.3);
+        berry.position.set(bx + 0.3, by + 0.72, bz + 0.3);
         group.add(bush, berry);
       });
       this._addSignMarker(group, 29.8, 21.8, 0xc87d20);
     } else if (cx === -2 && cz === -2) {
-      // Lembah Salju (Snow Valley) — snow patch, pine trees, cozy cabin
-      const snowPatch = new THREE.Mesh(this._geo('chunk_ground', () => new THREE.PlaneGeometry(CHUNK_SIZE * 1.15, CHUNK_SIZE * 1.15)), this._mat(0xeef5fa, 0.94));
-      snowPatch.rotation.x = -Math.PI / 2;
-      snowPatch.position.set(-34, 0.02, -32);
-      group.add(snowPatch);
+      // Lembah Salju (Snow Valley) — snow shading is built into FarmScene's 72x72 vertex-colored terrain
       const cabin = new THREE.Group();
-      cabin.position.set(-35, 0, -34);
+      cabin.position.set(-35, getTerrainHeight(-35, -34), -34);
       const walls = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.5, 3.6), this._mat(0x6d4c33, 0.9));
       walls.position.y = 1.25;
       const roof = new THREE.Mesh(new THREE.ConeGeometry(3.8, 1.8, 4), this._mat(0xf4f8fc, 0.88));
@@ -606,10 +604,11 @@ export class WorldChunkManager {
       cabin.add(walls, roof, lamp);
       group.add(cabin);
       [[-29, -35], [-38, -28], [-39, -36]].forEach(([px, pz]) => {
+        const py = getTerrainHeight(px, pz);
         const cone = new THREE.Mesh(new THREE.ConeGeometry(1.1, 3.4, 7), this._mat(0x2d5a47, 0.88));
-        cone.position.set(px, 1.9, pz);
+        cone.position.set(px, py + 1.9, pz);
         const cap = new THREE.Mesh(new THREE.ConeGeometry(0.65, 1.3, 7), this._mat(0xf8fbff, 0.85));
-        cap.position.set(px, 3.1, pz);
+        cap.position.set(px, py + 3.1, pz);
         group.add(cone, cap);
       });
       this._addSignMarker(group, -30.5, -27.5, 0x457b9d);
@@ -650,7 +649,7 @@ export class WorldChunkManager {
       this.animatedObjects.push({ type: 'boat', obj: boat, baseY: 0.18, chunkKey: chunk.key });
       this.animatedObjects.push({ type: 'beacon', obj: beaconPivot, chunkKey: chunk.key });
     } else {
-      // Countryside procedural chunks (trees, palms, LOD detailGroup flowers, distant hills)
+      // Countryside procedural chunks (trees, palms, LOD detailGroup flowers, outer horizon hills)
       const isOuter = Math.max(Math.abs(cx), Math.abs(cz)) >= 2;
       const treeCount = isOuter ? 3 + Math.floor(rng() * 3) : 1 + Math.floor(rng() * 2);
       for (let i = 0; i < treeCount; i++) {
@@ -658,6 +657,8 @@ export class WorldChunkManager {
         const tz = center.z + (rng() - 0.5) * (CHUNK_SIZE - 3.2);
         if (inPenRect(tx, tz, 1.4) || Math.abs(tx - 13.8) < 2.6) continue;
         if (WORLD_STATIONS.some((st) => Math.hypot(tx - st.x, tz - st.z) < 7.5 || (Math.abs(tx - st.x) < 5.5 && tz > st.z - 1 && tz < st.z + 13))) continue;
+        // Keep scenic hilltop of Bukit Pandang clear for Raka and player sightlines
+        if (Math.hypot(tx - 18.0, tz + 14.0) < 6.5) continue;
         const sc = 0.85 + rng() * 0.55;
         if (rng() > 0.32) this._addTree(group, tx, tz, sc);
         else this._addPalm(group, tx, tz, sc);
@@ -673,19 +674,20 @@ export class WorldChunkManager {
           this._geo('flower', () => new THREE.DodecahedronGeometry(0.16, 0)),
           this._mat(flowerColors[i % flowerColors.length], 0.72)
         );
-        f.position.set(fx, 0.14, fz);
+        f.position.set(fx, getTerrainHeight(fx, fz) + 0.14, fz);
         detailGroup.add(f);
       }
       group.add(detailGroup);
       chunk.detailGroup = detailGroup;
 
-      if (Math.max(Math.abs(cx), Math.abs(cz)) >= 3) {
+      // Distant horizon hills only on the very outer ring (>= 4) so inner hills are 100% walkable
+      if (Math.max(Math.abs(cx), Math.abs(cz)) >= 4) {
         const hill = new THREE.Mesh(
           this._geo('hill', () => new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5)),
           this._mat(0x52893c, 0.98)
         );
-        const r = 7.5 + rng() * 4.5;
-        hill.scale.set(r, 2.8 + rng() * 2.4, r * 0.88);
+        const r = 8.5 + rng() * 4.5;
+        hill.scale.set(r, 3.2 + rng() * 2.4, r * 0.88);
         hill.position.set(center.x, -0.35, center.z);
         hill.receiveShadow = true;
         group.add(hill);
@@ -701,6 +703,8 @@ export class WorldChunkManager {
   _disposeChunk(chunk) {
     if (!chunk.group) return;
     this.scene.remove(chunk.group);
+    if (chunk.patchGeo) { chunk.patchGeo.dispose(); chunk.patchGeo = null; }
+    if (chunk.snowGeo) { chunk.snowGeo.dispose(); chunk.snowGeo = null; }
     this.animatedObjects = this.animatedObjects.filter((a) => a.chunkKey !== chunk.key);
     chunk.group = null;
     chunk.detailGroup = null;

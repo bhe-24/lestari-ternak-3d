@@ -16,7 +16,11 @@ import {
   RECIPES,
   BUILDING_UPGRADES,
   REGIONS,
-  REGION_MAP
+  REGION_MAP,
+  NPCS,
+  NPC_MAP,
+  SOCIAL_QUESTS,
+  getRelationshipTier
 } from './data/content.js';
 import { FARM_PLOTS } from './scene/layout.js';
 import { ModalController } from './ui/MiniGames.js';
@@ -59,6 +63,8 @@ let discoveredZones = new Set(['Lembah Hijau']);
 let currentNearby = null;
 let activeBagTab = null;
 let selectedMapRegionId = 'green_valley';
+let lastNpcPhase = '';
+let isCrouching = false;
 let lastHudSig = '';
 let lastSheetSig = '';
 let controlsBound = false;
@@ -81,6 +87,25 @@ function updateBagDot() {
   dot.classList.toggle('show', hasReady);
 }
 
+function updateSocialDot() {
+  const dot = controlsLayer.querySelector('#social-dot');
+  if (!dot) return;
+  const hasClaimable = SOCIAL_QUESTS.some((q) => engine.canCompleteSocialQuest(q.id));
+  dot.classList.toggle('show', hasClaimable);
+}
+
+function syncNpcSchedulesToScene(force = false) {
+  const phase = engine.getTimeInfo().phase;
+  const key = `${phase}::${(engine.state.world?.unlockedRegions || []).length}`;
+  if (!force && key === lastNpcPhase) return;
+  lastNpcPhase = key;
+  const map = {};
+  NPCS.forEach((n) => {
+    map[n.id] = engine.getNpcScheduleSlot(n.id);
+  });
+  farmScene?.syncNpcSchedules(map);
+}
+
 function syncPauseButton() {
   const pauseBtn = controlsLayer.querySelector('#btn-dock-pause');
   if (!pauseBtn) return;
@@ -88,6 +113,13 @@ function syncPauseButton() {
   pauseBtn.classList.toggle('active', engine.paused);
   pauseBtn.title = engine.paused ? 'Lanjutkan Waktu' : 'Jeda Waktu';
   pauseBtn.setAttribute('aria-label', pauseBtn.title);
+}
+
+function syncCrouchButton() {
+  const cBtn = controlsLayer.querySelector('#btn-dock-crouch');
+  if (cBtn) cBtn.classList.toggle('active', isCrouching);
+  const rBtn = controlsLayer.querySelector('#btn-dock-run');
+  if (rBtn) rBtn.classList.toggle('active', isRunning);
 }
 
 function patchCraftJobsLive() {
@@ -126,18 +158,25 @@ const engine = new GameEngine({
         weather: engine.state.world.weather,
         season: engine.getSeasonInfo().key
       });
+      syncNpcSchedulesToScene();
       updateBagDot();
+      updateSocialDot();
       syncPauseButton();
       if (activeBagTab === 'craft') patchCraftJobsLive();
     }
   },
-  onCareEffect: (id, particleType) => farmScene?.triggerCareAction(id, particleType),
+  onCareEffect: (id, particleType) => {
+    farmScene?.triggerCareAction(id, particleType);
+    if (particleType === 'poison') farmScene?.setExpressionOverride('cemas', 3.5);
+    else if (particleType === 'heart' || particleType === 'heal' || particleType === 'levelup') farmScene?.setExpressionOverride('senang', 2.4);
+  },
   onGrowth: (animal, grown) => {
     showToast(`🌱 ${animal.name} tumbuh menjadi ${grown.label}!`, 'good');
     farmScene?.triggerCareAction(animal.id, 'levelup');
   },
   onPoisoned: (animal, item) => {
     showToast(`PERINGATAN! ${animal.name} KERACUNAN akibat ${item.name}!`, 'danger');
+    farmScene?.setExpressionOverride('cemas', 4.5);
     audio.speakIndonesian(`Peringatan Peternak! ${animal.name} keracunan karena ${item.poisonReason}`);
   },
   onLevelUp: (lvl) => {
@@ -163,11 +202,16 @@ const engine = new GameEngine({
   },
   onRegionUnlock: (list) => {
     farmScene?.setUnlockedRegions(list);
+    syncNpcSchedulesToScene(true);
   },
   onPlotAction: (plotId, type) => {
     farmScene?.syncPlots(engine.state.plots);
     farmScene?.triggerPlotAction(plotId, type);
     renderProximityBar(true);
+  },
+  onNpcReact: (npcId, npcExpr, playerExpr) => {
+    farmScene?.triggerNpcReaction(npcId, npcExpr, playerExpr);
+    updateSocialDot();
   }
 });
 
@@ -184,6 +228,22 @@ farmScene = new FarmScene(canvas, badgeLayer, {
     farmScene.selectAnimal(animalId);
     farmScene.animalVoice(animalId);
     renderCareSheet(true);
+  },
+  onSelectNpc: (npcId) => {
+    audio.unlock();
+    if (!engine.state.started) return;
+    openNpcDialogModal(npcId, 'talk');
+  },
+  onHillClimbed: () => {
+    if (engine.recordHillClimb()) {
+      showToast('⛰️ Hebat! Berhasil mendaki puncak bukit! (+15 XP)', 'good');
+      updateSocialDot();
+    }
+  },
+  onCrouchChange: (flag) => {
+    isCrouching = !!flag;
+    if (isCrouching) isRunning = false;
+    syncCrouchButton();
   },
   onProximityChange: (nearby) => {
     currentNearby = nearby;
@@ -655,6 +715,270 @@ function openWorldMapModal(initialTab = 'map') {
 
 let isRunning = false;
 
+function openSocialModal(initialTab = 'npcs') {
+  activeBagTab = null;
+  syncNpcSchedulesToScene(true);
+  const body = modals._openShell(
+    'Warga Desa & Misi Sosial',
+    'Temui 6 warga Nusantara, beri hadiah, dan bantu kebutuhan desa',
+    `
+      <div class="sheet-tabs">
+        <button type="button" class="tab-btn ${initialTab === 'npcs' ? 'active' : ''}" id="soc-tab-npcs">👥 Warga Desa (6)</button>
+        <button type="button" class="tab-btn ${initialTab === 'quests' ? 'active' : ''}" id="soc-tab-quests">📜 Misi Warga</button>
+      </div>
+      <div id="soc-content" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;"></div>
+    `
+  );
+
+  const renderNpcs = () => {
+    const c = body.querySelector('#soc-content');
+    c.innerHTML = NPCS.map((npc) => {
+      const st = engine.getNpcState(npc.id);
+      const slot = engine.getNpcScheduleSlot(npc.id);
+      const reg = REGION_MAP[slot?.region] || REGION_MAP.green_valley;
+      return `
+        <div class="npc-card">
+          <div class="inv-row-top">
+            <strong>${npc.icon} ${esc(npc.name)} — ${esc(npc.role)}</strong>
+            <span class="item-stock">${st.tier.icon} ${esc(st.tier.label)}</span>
+          </div>
+          <div class="affinity-bar"><i style="width:${st.affinity || 0}%;background:${st.tier.color};"></i></div>
+          <div class="item-label">📍 ${esc(reg.name)} • ${esc(slot?.label || 'Bersantai')}</div>
+          <div class="inv-actions">
+            <button type="button" class="btn btn-primary" data-npc-talk="${npc.id}">💬 Ngobrol</button>
+            <button type="button" class="btn btn-soft" data-npc-walk="${npc.id}">🚶 Hampiri</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    c.querySelectorAll('[data-npc-talk]').forEach((b) => {
+      b.addEventListener('click', () => {
+        audio.play('click');
+        openNpcDialogModal(b.getAttribute('data-npc-talk'), 'talk');
+      });
+    });
+    c.querySelectorAll('[data-npc-walk]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.getAttribute('data-npc-walk');
+        const npc = NPC_MAP[id];
+        modals.close();
+        farmScene.guideToNpc(id);
+        showToast(`Berjalan menemui ${npc?.name || 'warga'}...`);
+      });
+    });
+  };
+
+  const renderQuests = () => {
+    const c = body.querySelector('#soc-content');
+    c.innerHTML = SOCIAL_QUESTS.map((q) => {
+      const npc = NPC_MAP[q.npcId];
+      const status = engine.getSocialQuestStatus(q.id);
+      const canFinish = engine.canCompleteSocialQuest(q.id);
+      const stLabel = status === 'done' ? 'Selesai ✓' : canFinish ? 'Siap Diserahkan!' : status === 'accepted' ? 'Sedang Berjalan' : 'Tersedia';
+      return `
+        <div class="quest-card">
+          <div class="inv-row-top">
+            <strong>${npc?.icon || '📜'} ${esc(q.title)}</strong>
+            <span class="item-stock">${esc(stLabel)}</span>
+          </div>
+          <div class="item-label">${esc(q.desc)}<br/>Hadiah: <strong>+${q.rewardCoins} Koin</strong> • +${q.rewardXp} XP • +${q.rewardAffinity} Keakraban</div>
+          <div class="inv-actions">
+            ${status === 'done'
+              ? `<button type="button" class="btn btn-soft" disabled>Sudah Selesai</button>`
+              : canFinish
+                ? `<button type="button" class="btn btn-amber" data-q-finish="${q.id}">✨ Serahkan & Klaim</button>`
+                : status === 'accepted'
+                  ? `<button type="button" class="btn btn-soft" data-npc-walk="${q.npcId}">🚶 Temui ${esc(npc?.name || 'Warga')}</button>`
+                  : `<button type="button" class="btn btn-primary" data-q-accept="${q.id}">📜 Terima Misi</button>`}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    c.querySelectorAll('[data-q-accept]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const res = engine.acceptSocialQuest(b.getAttribute('data-q-accept'));
+        showToast(res.message, res.ok ? 'good' : 'danger');
+        renderQuests();
+      });
+    });
+    c.querySelectorAll('[data-q-finish]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const res = engine.completeSocialQuest(b.getAttribute('data-q-finish'));
+        showToast(res.message, res.ok ? 'good' : 'danger');
+        updateSocialDot();
+        renderQuests();
+      });
+    });
+    c.querySelectorAll('[data-npc-walk]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.getAttribute('data-npc-walk');
+        modals.close();
+        farmScene.guideToNpc(id);
+        showToast(`Menemui ${NPC_MAP[id]?.name || 'warga'}...`);
+      });
+    });
+  };
+
+  const tabNpcs = body.querySelector('#soc-tab-npcs');
+  const tabQuests = body.querySelector('#soc-tab-quests');
+  const setTab = (k) => {
+    tabNpcs.classList.toggle('active', k === 'npcs');
+    tabQuests.classList.toggle('active', k === 'quests');
+    if (k === 'npcs') renderNpcs();
+    else renderQuests();
+  };
+  tabNpcs.addEventListener('click', () => setTab('npcs'));
+  tabQuests.addEventListener('click', () => setTab('quests'));
+  setTab(initialTab);
+}
+
+function openNpcDialogModal(npcId, initialTab = 'talk', lastReply = null) {
+  const npc = NPC_MAP[npcId];
+  if (!npc) return;
+  activeBagTab = null;
+  const st0 = engine.getNpcState(npcId);
+  const slot = engine.getNpcScheduleSlot(npcId);
+  const body = modals._openShell(
+    `${npc.icon} ${npc.name}`,
+    `${npc.role} • ${st0.tier.icon} ${st0.tier.label} (${st0.affinity}/100)`,
+    `
+      <div class="affinity-bar"><i id="npc-aff-fill" style="width:${st0.affinity || 0}%;background:${st0.tier.color};"></i></div>
+      <div class="sheet-tabs tabs-3">
+        <button type="button" class="tab-btn ${initialTab === 'talk' ? 'active' : ''}" id="nd-tab-talk">💬 Ngobrol</button>
+        <button type="button" class="tab-btn ${initialTab === 'gift' ? 'active' : ''}" id="nd-tab-gift">🎁 Hadiah</button>
+        <button type="button" class="tab-btn ${initialTab === 'quest' ? 'active' : ''}" id="nd-tab-quest">📜 Misi</button>
+      </div>
+      <div id="nd-content" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;"></div>
+    `
+  );
+
+  const refreshHeader = () => {
+    const st = engine.getNpcState(npcId);
+    const p = modalLayer.querySelector('.modal-header p');
+    if (p) p.textContent = `${npc.role} • ${st.tier.icon} ${st.tier.label} (${st.affinity}/100)`;
+    const fill = body.querySelector('#npc-aff-fill');
+    if (fill) { fill.style.width = `${st.affinity || 0}%`; fill.style.background = st.tier.color; }
+  };
+
+  const renderTalk = (replyText = lastReply) => {
+    const c = body.querySelector('#nd-content');
+    const st = engine.getNpcState(npcId);
+    const dNode = npc.dialogs[st.dialogIdx % npc.dialogs.length];
+    c.innerHTML = `
+      ${replyText ? `<div class="feedback-box ok"><strong>${esc(npc.name)}:</strong> "${esc(replyText)}"</div>` : ''}
+      <div class="npc-dialog-bubble">
+        <div style="font-size:11px;color:var(--ink-muted);margin-bottom:4px;">${esc(slot?.label || 'Bersantai')}</div>
+        "${esc(dNode.prompt)}"
+      </div>
+      <div class="option-list">
+        ${dNode.choices.map((ch, idx) => `<button type="button" class="option-btn" data-reply-idx="${idx}">${esc(ch.text)}</button>`).join('')}
+      </div>
+    `;
+    c.querySelectorAll('[data-reply-idx]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const res = engine.talkToNpc(npcId, Number(b.getAttribute('data-reply-idx')));
+        if (res.ok) {
+          showToast(`+${res.affinityDelta} Keakraban dengan ${npc.name}!`, 'good');
+          refreshHeader();
+          renderTalk(res.reply);
+        }
+      });
+    });
+  };
+
+  const renderGift = () => {
+    const c = body.querySelector('#nd-content');
+    const st = engine.getNpcState(npcId);
+    const already = st.giftedDay === engine.state.day;
+    const owned = FARM_PRODUCTS.filter((p) => (engine.state.inventory[p.id] || 0) > 0);
+    c.innerHTML = `
+      <div class="care-tip">
+        ${already ? `Kamu sudah memberi hadiah kepada ${esc(npc.name)} hari ini. Kembali besok ya!` : `Pilih hasil ternak/panen/olahan sebagai hadiah (1×/hari). Barang kesukaan memberi bonus keakraban!`}
+      </div>
+      ${owned.length === 0 ? `<div class="item-label">Belum ada hasil panen atau olahan di 🎒 Tas.</div>` : ''}
+      ${owned.map((p) => {
+        const isFav = (npc.favorites || []).includes(p.id);
+        return `
+          <div class="inv-row">
+            <div class="inv-row-top">
+              <strong>${p.icon} ${esc(p.name)} ${isFav ? '⭐' : ''}</strong>
+              <span class="item-stock">x${engine.state.inventory[p.id]}</span>
+            </div>
+            <button type="button" class="btn ${isFav ? 'btn-amber' : 'btn-primary'}" data-gift-id="${p.id}" ${already ? 'disabled' : ''}>
+              ${already ? 'Sudah Diberi Hari Ini' : `🎁 Berikan ${esc(p.name)}`}
+            </button>
+          </div>
+        `;
+      }).join('')}
+    `;
+    c.querySelectorAll('[data-gift-id]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const res = engine.giftNpc(npcId, b.getAttribute('data-gift-id'));
+        showToast(res.message, res.ok ? 'good' : 'danger');
+        refreshHeader();
+        renderGift();
+      });
+    });
+  };
+
+  const renderQuest = () => {
+    const c = body.querySelector('#nd-content');
+    const q = SOCIAL_QUESTS.find((x) => x.npcId === npcId);
+    if (!q) {
+      c.innerHTML = `<div class="item-label">Belum ada misi baru dari ${esc(npc.name)}.</div>`;
+      return;
+    }
+    const status = engine.getSocialQuestStatus(q.id);
+    const canFinish = engine.canCompleteSocialQuest(q.id);
+    c.innerHTML = `
+      <div class="quest-card">
+        <div class="inv-row-top">
+          <strong>📜 ${esc(q.title)}</strong>
+          <span class="item-stock">${status === 'done' ? 'Selesai ✓' : canFinish ? 'Siap!' : status === 'accepted' ? 'Aktif' : 'Tersedia'}</span>
+        </div>
+        <div class="item-label">${esc(q.desc)}<br/>Hadiah: <strong>+${q.rewardCoins} Koin</strong> • +${q.rewardXp} XP • +${q.rewardAffinity} Keakraban</div>
+        ${status === 'done'
+          ? `<button type="button" class="btn btn-soft" disabled>Misi Telah Selesai</button>`
+          : canFinish
+            ? `<button type="button" class="btn btn-amber" id="nd-q-finish">✨ Serahkan & Klaim Hadiah</button>`
+            : status === 'accepted'
+              ? `<button type="button" class="btn btn-soft" disabled>Kumpulkan syaratnya lalu kembali ke sini</button>`
+              : `<button type="button" class="btn btn-primary" id="nd-q-accept">📜 Terima Misi</button>`}
+      </div>
+    `;
+    c.querySelector('#nd-q-accept')?.addEventListener('click', () => {
+      const res = engine.acceptSocialQuest(q.id);
+      showToast(res.message, res.ok ? 'good' : 'danger');
+      renderQuest();
+    });
+    c.querySelector('#nd-q-finish')?.addEventListener('click', () => {
+      const res = engine.completeSocialQuest(q.id);
+      showToast(res.message, res.ok ? 'good' : 'danger');
+      updateSocialDot();
+      refreshHeader();
+      renderQuest();
+    });
+  };
+
+  const tabTalk = body.querySelector('#nd-tab-talk');
+  const tabGift = body.querySelector('#nd-tab-gift');
+  const tabQuest = body.querySelector('#nd-tab-quest');
+  const setTab = (k) => {
+    tabTalk.classList.toggle('active', k === 'talk');
+    tabGift.classList.toggle('active', k === 'gift');
+    tabQuest.classList.toggle('active', k === 'quest');
+    if (k === 'talk') renderTalk();
+    else if (k === 'gift') renderGift();
+    else renderQuest();
+  };
+  tabTalk.addEventListener('click', () => setTab('talk'));
+  tabGift.addEventListener('click', () => setTab('gift'));
+  tabQuest.addEventListener('click', () => setTab('quest'));
+  setTab(initialTab);
+}
+
 function openCharacterCustomizer() {
   selectedAnimalId = null;
   lastSheetSig = '';
@@ -662,7 +986,7 @@ function openCharacterCustomizer() {
   proximityLayer.innerHTML = '';
   farmScene.selectAnimal(null);
   farmScene.setCharacterFocus(true);
-  farmScene.playCharacterAction('greeting', 1.2);
+  farmScene.playCharacterAction('greeting', 1.1);
   engine.setModalOpen(true);
 
   const renderCharSheet = () => {
@@ -676,22 +1000,30 @@ function openCharacterCustomizer() {
       <aside class="char-sheet" aria-label="Kustomisasi Karakter Peternak">
         <div class="sheet-header">
           <div class="sheet-title">
-            <h2>🎨 Karakter Peternak</h2>
-            <p>Ubah penampilan — terlihat langsung di model 3D</p>
+            <h2>🎨 Karakter & Ekspresi</h2>
+            <p>Ubah rambut, wajah, ekspresi & pakaian secara live</p>
           </div>
           <button type="button" class="sheet-close" id="char-close-btn" aria-label="Tutup">&times;</button>
         </div>
         <div class="sheet-body">
-          <div class="opt-group"><label>Postur</label>${pills('bodyType', CHARACTER_OPTIONS.bodyType)}</div>
-          <div class="opt-group"><label>Warna Kulit</label>${swatches('skin', CHARACTER_OPTIONS.skin)}</div>
-          <div class="opt-group"><label>Model Rambut</label>${pills('hairStyle', CHARACTER_OPTIONS.hairStyle)}</div>
+          <div class="char-preview-bar">
+            <button type="button" class="btn btn-soft" id="char-rot-l" title="Putar Kiri">↺ Putar</button>
+            <button type="button" class="btn btn-soft" id="char-rot-r" title="Putar Kanan">↻ Putar</button>
+            <button type="button" class="btn ${isCrouching ? 'btn-amber' : 'btn-soft'}" id="char-try-crouch">🙇 Bungkuk</button>
+            <button type="button" class="btn btn-soft" id="char-try-wave">👋 Sapa</button>
+          </div>
+          <div class="opt-group"><label>Ekspresi Wajah</label>${pills('expression', CHARACTER_OPTIONS.expression)}</div>
+          <div class="opt-group"><label>Model Rambut (8 Gaya)</label>${pills('hairStyle', CHARACTER_OPTIONS.hairStyle)}</div>
           <div class="opt-group"><label>Warna Rambut</label>${swatches('hairColor', CHARACTER_OPTIONS.hairColor)}</div>
+          <div class="opt-group"><label>Topi & Hiasan</label>${pills('hat', CHARACTER_OPTIONS.hat)}</div>
+          <div class="opt-group"><label>Bentuk Wajah</label>${pills('faceShape', CHARACTER_OPTIONS.faceShape)}</div>
           <div class="opt-group"><label>Bentuk Mata</label>${pills('eyeStyle', CHARACTER_OPTIONS.eyeStyle)}</div>
           <div class="opt-group"><label>Pakaian</label>${pills('shirt', CHARACTER_OPTIONS.shirt)}</div>
+          <div class="opt-group"><label>Aksesori</label>${pills('accessory', CHARACTER_OPTIONS.accessory)}</div>
+          <div class="opt-group"><label>Postur</label>${pills('bodyType', CHARACTER_OPTIONS.bodyType)}</div>
+          <div class="opt-group"><label>Warna Kulit</label>${swatches('skin', CHARACTER_OPTIONS.skin)}</div>
           <div class="opt-group"><label>Celana</label>${swatches('pants', CHARACTER_OPTIONS.pants)}</div>
           <div class="opt-group"><label>Sepatu</label>${swatches('shoes', CHARACTER_OPTIONS.shoes)}</div>
-          <div class="opt-group"><label>Topi</label>${pills('hat', CHARACTER_OPTIONS.hat)}</div>
-          <div class="opt-group"><label>Aksesori</label>${pills('accessory', CHARACTER_OPTIONS.accessory)}</div>
           <button type="button" class="btn btn-primary" id="char-done-btn" style="width:100%;margin-top:4px;">Simpan & Kembali</button>
         </div>
       </aside>
@@ -701,13 +1033,27 @@ function openCharacterCustomizer() {
       sheetLayer.innerHTML = '';
       farmScene.setCharacterFocus(false);
       engine.setModalOpen(false);
+      syncCrouchButton();
       renderProximityBar(true);
     };
     sheetLayer.querySelector('#char-close-btn').addEventListener('click', closeChar);
     sheetLayer.querySelector('#char-done-btn').addEventListener('click', () => {
       audio.play('correct');
-      showToast('Penampilan Peternak tersimpan!', 'good');
+      showToast('Penampilan & ekspresi Peternak tersimpan!', 'good');
       closeChar();
+    });
+    sheetLayer.querySelector('#char-rot-l').addEventListener('click', () => farmScene.rotateCharacterPreview(-0.75));
+    sheetLayer.querySelector('#char-rot-r').addEventListener('click', () => farmScene.rotateCharacterPreview(0.75));
+    sheetLayer.querySelector('#char-try-crouch').addEventListener('click', () => {
+      isCrouching = !isCrouching;
+      if (isCrouching) isRunning = false;
+      farmScene.setCrouching(isCrouching);
+      syncCrouchButton();
+      renderCharSheet();
+    });
+    sheetLayer.querySelector('#char-try-wave').addEventListener('click', () => {
+      farmScene.playCharacterAction('greeting', 1.2);
+      farmScene.setExpressionOverride('semangat', 1.5);
     });
     sheetLayer.querySelectorAll('[data-cfield]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -716,7 +1062,8 @@ function openCharacterCustomizer() {
         audio.play('click');
         engine.updateCharacter({ [f]: v });
         farmScene.updateCharacterAppearance(engine.state.character);
-        farmScene.playCharacterAction('greeting', 0.8);
+        if (f === 'expression') farmScene.setExpressionOverride(v, 3.0);
+        else farmScene.playCharacterAction('greeting', 0.6);
         renderCharSheet();
       });
     });
@@ -868,10 +1215,12 @@ function setupControlsLayer() {
       <button type="button" class="dock-icon-btn primary" id="btn-dock-bag" title="Tas, Olahan & Kandang" aria-label="Tas, Olahan dan Kandang">🎒<span class="dock-dot" id="bag-dot"></span></button>
       <button type="button" class="dock-icon-btn primary" id="btn-dock-map" title="Peta 9 Wilayah & Pandu" aria-label="Peta 9 Wilayah dan Pandu">🗺️</button>
       <button type="button" class="dock-icon-btn" id="btn-dock-shop" title="Toko, Benih & Adopsi" aria-label="Toko, Benih dan Adopsi">🏪</button>
+      <button type="button" class="dock-icon-btn primary" id="btn-dock-social" title="Warga Desa & Misi Sosial" aria-label="Warga Desa dan Misi Sosial">👥<span class="dock-dot" id="social-dot"></span></button>
       <button type="button" class="dock-icon-btn" id="btn-dock-mg" title="Arena Mini-Game" aria-label="Arena Mini-Game">🎮</button>
       <button type="button" class="dock-icon-btn" id="btn-dock-journal" title="Jurnal & Level Psikologi" aria-label="Jurnal dan Level Psikologi">📖</button>
       <button type="button" class="dock-icon-btn" id="btn-dock-char" title="Kustomisasi Karakter" aria-label="Kustomisasi Karakter">🎨</button>
       <button type="button" class="dock-icon-btn" id="btn-dock-run" title="Mode Lari" aria-label="Mode Lari">🏃</button>
+      <button type="button" class="dock-icon-btn" id="btn-dock-crouch" title="Membungkuk (C)" aria-label="Membungkuk">🙇</button>
       <button type="button" class="dock-icon-btn" id="btn-dock-jump" title="Lompat" aria-label="Lompat">⬆️</button>
       <button type="button" class="dock-icon-btn" id="btn-dock-pause" title="Jeda Waktu" aria-label="Jeda Waktu">⏸️</button>
       <button type="button" class="dock-icon-btn" id="btn-dock-settings" title="Pengaturan & Kamera" aria-label="Pengaturan dan Kamera">⚙️</button>
@@ -881,6 +1230,7 @@ function setupControlsLayer() {
   controlsLayer.querySelector('#btn-dock-bag').addEventListener('click', () => { audio.play('click'); openBagModal('inv'); });
   controlsLayer.querySelector('#btn-dock-map').addEventListener('click', () => { audio.play('click'); openWorldMapModal('map'); });
   controlsLayer.querySelector('#btn-dock-shop').addEventListener('click', () => { audio.play('click'); modals.openShop(); });
+  controlsLayer.querySelector('#btn-dock-social').addEventListener('click', () => { audio.play('click'); openSocialModal('npcs'); });
   controlsLayer.querySelector('#btn-dock-mg').addEventListener('click', () => { audio.play('click'); modals.openMiniGameHub(); });
   controlsLayer.querySelector('#btn-dock-journal').addEventListener('click', () => { audio.play('click'); modals.openPsychJournal(); });
   controlsLayer.querySelector('#btn-dock-char').addEventListener('click', () => { audio.play('click'); openCharacterCustomizer(); });
@@ -888,8 +1238,17 @@ function setupControlsLayer() {
   const runBtn = controlsLayer.querySelector('#btn-dock-run');
   runBtn.addEventListener('click', () => {
     isRunning = !isRunning;
+    if (isRunning) isCrouching = false;
     farmScene.setRunning(isRunning);
-    runBtn.classList.toggle('active', isRunning);
+    syncCrouchButton();
+    audio.play('click');
+  });
+  const crouchBtn = controlsLayer.querySelector('#btn-dock-crouch');
+  crouchBtn.addEventListener('click', () => {
+    isCrouching = !isCrouching;
+    if (isCrouching) isRunning = false;
+    farmScene.setCrouching(isCrouching);
+    syncCrouchButton();
     audio.play('click');
   });
   controlsLayer.querySelector('#btn-dock-jump').addEventListener('click', () => {
@@ -905,6 +1264,8 @@ function setupControlsLayer() {
     openSettingsModal();
   });
   updateBagDot();
+  updateSocialDot();
+  syncCrouchButton();
   syncPauseButton();
 
   // Multi-touch-safe virtual analog joystick
@@ -1059,6 +1420,30 @@ function renderProximityBar(force = false) {
     if (rescue) rescue.addEventListener('click', () => modals.openEmergency(a.id));
     const harv = proximityLayer.querySelector('#prox-harvest');
     if (harv) harv.addEventListener('click', () => { const m = engine.harvestProduce(a.id); if (m) showToast(m, 'good'); });
+    return;
+  }
+
+  if (currentNearby.type === 'npc') {
+    const npc = NPC_MAP[currentNearby.id];
+    if (!npc) { lastProxSig = ''; proximityLayer.innerHTML = ''; return; }
+    const st = engine.getNpcState(npc.id);
+    const sig = `npc::${npc.id}::${st.affinity}`;
+    if (!force && sig === lastProxSig && proximityLayer.querySelector('#prox-card')) return;
+    lastProxSig = sig;
+    proximityLayer.innerHTML = `
+      <div class="proximity-bar" id="prox-card">
+        <div class="prox-head">
+          <strong>${npc.icon} ${esc(npc.name)}</strong>
+          <span>${esc(st.tier.icon)} ${esc(st.tier.label)} • ${esc(npc.role)}</span>
+        </div>
+        <div class="prox-actions">
+          <button type="button" class="btn btn-primary" id="prox-npc-talk">💬 Ngobrol</button>
+          <button type="button" class="btn btn-amber" id="prox-npc-gift">🎁 Hadiah</button>
+        </div>
+      </div>
+    `;
+    proximityLayer.querySelector('#prox-npc-talk').addEventListener('click', () => { audio.play('click'); openNpcDialogModal(npc.id, 'talk'); });
+    proximityLayer.querySelector('#prox-npc-gift').addEventListener('click', () => { audio.play('click'); openNpcDialogModal(npc.id, 'gift'); });
     return;
   }
 
@@ -1613,6 +1998,8 @@ if (engine.state.settings.audio) audio.applySettings(engine.state.settings.audio
 audio.setWeatherAudio(engine.state.world.weather);
 farmScene.start();
 engine.startLoop();
+syncNpcSchedulesToScene(true);
 renderTitleScreen();
 updateBagDot();
+updateSocialDot();
 

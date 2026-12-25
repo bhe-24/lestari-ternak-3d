@@ -6,9 +6,10 @@ import {
   damp,
   dampAngle
 } from './AnimalModels.js';
-import { growthInfo, CROP_MAP, SEASONS, REGIONS } from '../data/content.js';
+import { growthInfo, CROP_MAP, SEASONS, REGIONS, NPCS } from '../data/content.js';
 import { audio } from '../game/AudioManager.js';
 import { ZONES, NEW_PENS, FARM_PLOTS, WORKSHOP_POS, inPenRect } from './layout.js';
+import { getTerrainHeight, getTerrainSlope } from './terrain.js';
 import {
   createModularCharacter,
   applyCharacterAppearance,
@@ -58,13 +59,15 @@ export class FarmScene {
       savedPhi: 0.92
     };
 
-    // Free-roaming Peternak state with run/jump/action animation blending
+    // Free-roaming Peternak state with run/crouch/jump/expression/hill-climb support
     this.player = {
       velX: 0,
       velZ: 0,
       speed: 5.4,
       runSpeed: 8.6,
+      crouchSpeed: 2.8,
       running: false,
+      crouching: false,
       jumpY: 0,
       jumpVel: 0,
       airborne: false,
@@ -76,6 +79,9 @@ export class FarmScene {
       stepDist: 0,
       actionName: 'none',
       actionTimer: 0,
+      exprOverride: null,
+      exprTimer: 0,
+      climbedNotified: false,
       keys: new Set()
     };
 
@@ -99,6 +105,9 @@ export class FarmScene {
     this.groundMat = null;
     this.animalMeshes = new Map();
     this.animalBadges = new Map();
+    this.npcMeshes = new Map();
+    this.npcBadges = new Map();
+    this.npcSchedules = {};
     this.plotGroups = new Map();
     this.plotsStateRef = [];
     this.upgradeMeshes = new Map();
@@ -145,6 +154,7 @@ export class FarmScene {
     this._buildWeatherAndStars();
     this._buildRings();
     this._buildPeternak();
+    this._buildNpcs();
     this.chunks = new WorldChunkManager(this.scene);
     this._bindEvents();
     this._updateCameraImmediate();
@@ -186,12 +196,38 @@ export class FarmScene {
   }
 
   _buildCoreFarm() {
-    // Seamless large meadow base ground (chunks add organic tint, trees, buildings, hills lazily)
-    const groundGeo = new THREE.CircleGeometry(96, 56);
-    const groundMat = new THREE.MeshStandardMaterial({ color: 0x6ea84b, roughness: 0.96, metalness: 0.0 });
+    // Vertex-displaced walkable 3D meadow with smooth climbable hills & soft height shading
+    const groundGeo = new THREE.PlaneGeometry(168, 168, 72, 72);
+    groundGeo.rotateX(-Math.PI / 2);
+    const pos = groundGeo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const valleyCol = new THREE.Color(0x6ea84b);
+    const hillCol = new THREE.Color(0x88bf5d);
+    const snowCol = new THREE.Color(0xeaf2f8);
+    const tmpCol = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vz = pos.getZ(i);
+      const vy = getTerrainHeight(vx, vz);
+      pos.setY(i, vy);
+      tmpCol.copy(valleyCol).lerp(hillCol, Math.min(1, vy / 3.0));
+      if (Math.hypot(vx + 36, vz + 34) < 16 && vy > 0.4) {
+        tmpCol.lerp(snowCol, Math.min(0.88, vy / 2.2));
+      }
+      colors[i * 3] = tmpCol.r;
+      colors[i * 3 + 1] = tmpCol.g;
+      colors[i * 3 + 2] = tmpCol.b;
+    }
+    groundGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    groundGeo.computeVertexNormals();
+    const groundMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.96,
+      metalness: 0.0
+    });
     this.groundMat = groundMat;
     const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     this.groundPlane = ground;
     this.scene.add(ground);
@@ -1118,13 +1154,14 @@ export class FarmScene {
   }
 
   teleportTo(x, z) {
-    this.peternak.position.set(x, 0, z);
+    const gy = getTerrainHeight(x, z);
+    this.peternak.position.set(x, gy, z);
     this.player.velX = 0;
     this.player.velZ = 0;
     this.player.walkGoal = null;
     this.player.walkQueue = [];
     this.walkTargetRing.visible = false;
-    this.orbit.target.set(x, 1.2, z);
+    this.orbit.target.set(x, gy + 1.2, z);
     this.chunks.update(this.peternak.position, this.camera, 0.016);
     this._updateCameraImmediate();
   }
@@ -1145,8 +1182,76 @@ export class FarmScene {
 
   _buildPeternak() {
     this.peternak = createModularCharacter(this._charConfig);
-    this.peternak.position.set(-0.6, 0, -1.2);
+    this.peternak.position.set(-0.6, getTerrainHeight(-0.6, -1.2), -1.2);
     this.scene.add(this.peternak);
+  }
+
+  _buildNpcs() {
+    NPCS.forEach((npc) => {
+      const slot = npc.fallbackSlot || npc.schedule?.pagi || { x: 0, z: 0, activity: 'idle' };
+      const mesh = createModularCharacter(npc.appearance);
+      mesh.scale.setScalar(npc.scale || 1);
+      mesh.position.set(slot.x, getTerrainHeight(slot.x, slot.z), slot.z);
+      mesh.userData.npcId = npc.id;
+      mesh.userData.npcMeta = npc;
+      mesh.userData.npcTarget = new THREE.Vector3(slot.x, 0, slot.z);
+      mesh.userData.npcActivity = slot.activity || 'idle';
+      mesh.userData.npcSpeed = 2.3;
+      mesh.userData.npcExpr = null;
+      mesh.userData.npcExprTimer = 0;
+      mesh.userData.npcAction = null;
+      mesh.userData.npcActionTimer = 0;
+      mesh.traverse((child) => {
+        child.userData.npcId = npc.id;
+      });
+      this.scene.add(mesh);
+      this.npcMeshes.set(npc.id, mesh);
+
+      const badge = document.createElement('button');
+      badge.type = 'button';
+      badge.className = 'npc-badge';
+      badge.setAttribute('data-npc-id', npc.id);
+      badge.textContent = `${npc.icon} ${npc.name}`;
+      badge.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.guideToNpc(npc.id);
+        this.callbacks.onSelectNpc?.(npc.id);
+      });
+      this.badgeLayer.appendChild(badge);
+      this.npcBadges.set(npc.id, badge);
+    });
+  }
+
+  syncNpcSchedules(scheduleMap = {}) {
+    this.npcSchedules = scheduleMap;
+    this.npcMeshes.forEach((mesh, id) => {
+      const slot = scheduleMap[id];
+      if (!slot) return;
+      const u = mesh.userData;
+      u.npcTarget.set(slot.x, 0, slot.z);
+      u.npcActivity = slot.activity || 'idle';
+      if (Math.hypot(slot.x - mesh.position.x, slot.z - mesh.position.z) > 18) {
+        mesh.position.set(slot.x, getTerrainHeight(slot.x, slot.z), slot.z);
+      }
+    });
+  }
+
+  triggerNpcReaction(npcId, npcExpr = 'senang', playerExpr = 'senang') {
+    const mesh = this.npcMeshes.get(npcId);
+    if (mesh) {
+      const u = mesh.userData;
+      u.npcExpr = npcExpr;
+      u.npcExprTimer = 3.2;
+      u.npcAction = 'greeting';
+      u.npcActionTimer = 1.8;
+      this.spawnParticles('heart', mesh.position.clone().add(new THREE.Vector3(0, 1.9, 0)));
+      const d = Math.hypot(mesh.position.x - this.peternak.position.x, mesh.position.z - this.peternak.position.z);
+      if (d > 0.2 && d < 6 && !this.orbit.charFocus) {
+        this.peternak.rotation.y = Math.atan2(mesh.position.x - this.peternak.position.x, mesh.position.z - this.peternak.position.z);
+      }
+    }
+    this.setExpressionOverride(playerExpr, 2.8);
+    this.playCharacterAction('greeting', 1.1);
   }
 
   updateCharacterAppearance(config) {
@@ -1159,8 +1264,8 @@ export class FarmScene {
     if (enabled) {
       this.orbit.savedRadius = this.orbit.goalRadius;
       this.orbit.savedPhi = this.orbit.goalPhi;
-      this.orbit.goalRadius = 5.4;
-      this.orbit.goalPhi = 1.24;
+      this.orbit.goalRadius = 4.3;
+      this.orbit.goalPhi = 1.28;
       this.orbit.goalTheta = this.peternak.rotation.y + 0.15;
     } else {
       this.orbit.goalRadius = this.orbit.savedRadius || 15.5;
@@ -1168,8 +1273,29 @@ export class FarmScene {
     }
   }
 
+  rotateCharacterPreview(delta = 0.75) {
+    if (this.peternak) {
+      this.peternak.rotation.y += delta;
+    }
+  }
+
   setRunning(flag) {
     this.player.running = !!flag;
+    if (this.player.running && this.player.crouching) {
+      this.player.crouching = false;
+      this.callbacks.onCrouchChange?.(false);
+    }
+  }
+
+  setCrouching(flag) {
+    this.player.crouching = !!flag;
+    if (this.player.crouching) this.player.running = false;
+    this.callbacks.onCrouchChange?.(this.player.crouching);
+  }
+
+  setExpressionOverride(expr, duration = 2.5) {
+    this.player.exprOverride = expr || null;
+    this.player.exprTimer = expr ? duration : 0;
   }
 
   jump() {
@@ -1246,7 +1372,7 @@ export class FarmScene {
     } else {
       this.player.walkGoal = dest;
     }
-    this.walkTargetRing.position.set(dest.x, 0.048, dest.z);
+    this.walkTargetRing.position.set(dest.x, getTerrainHeight(dest.x, dest.z) + 0.048, dest.z);
     this.walkTargetRing.visible = true;
   }
 
@@ -1255,6 +1381,17 @@ export class FarmScene {
     if (!mesh) return;
     this.selectedId = animalId;
     this.guidePeternakTo(mesh.position.x, mesh.position.z + 1.85);
+  }
+
+  guideToNpc(npcId) {
+    const mesh = this.npcMeshes.get(npcId);
+    if (!mesh) return;
+    const dx = this.peternak.position.x - mesh.position.x;
+    const dz = this.peternak.position.z - mesh.position.z;
+    const d = Math.hypot(dx, dz);
+    const tx = d > 0.25 ? mesh.position.x + (dx / d) * 1.85 : mesh.position.x;
+    const tz = d > 0.25 ? mesh.position.z + (dz / d) * 1.85 : mesh.position.z + 1.85;
+    this.guidePeternakTo(tx, tz);
   }
 
   guideToStation(stationId) {
@@ -1745,6 +1882,9 @@ export class FarmScene {
         this.player.walkGoal = null;
         this.walkTargetRing.visible = false;
       }
+      if (e.code === 'KeyC' && !e.repeat) {
+        this.setCrouching(!this.player.crouching);
+      }
     });
     window.addEventListener('keyup', (e) => {
       this.player.keys.delete(e.code);
@@ -1828,7 +1968,18 @@ export class FarmScene {
       }
     }
 
-    // 2. Otherwise walk directly to tapped spot on ground!
+    // 2. Check 3D NPCs -> walk toward villager & open dialog
+    const npcHits = this.raycaster.intersectObjects(Array.from(this.npcMeshes.values()), true);
+    if (npcHits.length > 0) {
+      const npcId = npcHits[0].object.userData.npcId;
+      if (npcId) {
+        this.guideToNpc(npcId);
+        if (this.callbacks.onSelectNpc) this.callbacks.onSelectNpc(npcId);
+        return;
+      }
+    }
+
+    // 3. Otherwise walk directly to tapped spot on ground/hill!
     if (this.groundPlane) {
       const gHits = this.raycaster.intersectObject(this.groundPlane, false);
       if (gHits.length > 0) {
@@ -1870,8 +2021,9 @@ export class FarmScene {
   _updateCameraImmediate() {
     const { theta, phi, radius, target } = this.orbit;
     let cx = target.x + radius * Math.sin(phi) * Math.sin(theta);
-    let cy = Math.max(1.15, target.y + radius * Math.cos(phi));
     let cz = target.z + radius * Math.sin(phi) * Math.cos(theta);
+    const camGround = getTerrainHeight(cx, cz);
+    let cy = Math.max(camGround + 1.15, target.y + radius * Math.cos(phi));
 
     // Lightweight anti-clip: keep camera gently pulled clear of main barn/solid landmarks
     if (!this.orbit.overviewMode) {
@@ -1881,8 +2033,8 @@ export class FarmScene {
         const dz = cz - o.z;
         const dist = Math.hypot(dx, dz);
         const padR = o.r + 0.9;
-        if (dist > 0.01 && dist < padR && cy < 4.5) {
-          cy = Math.max(cy, 4.6);
+        if (dist > 0.01 && dist < padR && cy < 4.5 + getTerrainHeight(o.x, o.z)) {
+          cy = Math.max(cy, 4.6 + getTerrainHeight(o.x, o.z));
         }
       }
     }
@@ -1893,7 +2045,14 @@ export class FarmScene {
 
   getDebugStats() {
     return {
-      player: { x: +this.peternak.position.x.toFixed(1), z: +this.peternak.position.z.toFixed(1) },
+      player: {
+        x: +this.peternak.position.x.toFixed(1),
+        y: +this.peternak.position.y.toFixed(2),
+        z: +this.peternak.position.z.toFixed(1)
+      },
+      crouching: this.player.crouching,
+      expression: this.player.exprOverride || this._charConfig.expression || 'senang',
+      npcCount: this.npcMeshes.size,
       zone: this.lastZoneName,
       region: this.lastRegionId,
       weather: this.envState.weather,
@@ -1942,7 +2101,11 @@ export class FarmScene {
     if (this.player.keys.has('KeyD') || this.player.keys.has('ArrowRight')) ix += 1;
 
     const inputLen = Math.hypot(ix, iy);
-    const activeSpeed = this.player.running ? this.player.runSpeed : this.player.speed;
+    const activeSpeed = this.player.crouching
+      ? this.player.crouchSpeed
+      : this.player.running
+        ? this.player.runSpeed
+        : this.player.speed;
     let wantVx = 0;
     let wantVz = 0;
 
@@ -1973,14 +2136,24 @@ export class FarmScene {
       }
     }
 
-    // Smooth exponential velocity damping
+    // Smooth slope-aware velocity damping & climbable hill height tracking
     const prevX = this.peternak.position.x;
     const prevZ = this.peternak.position.z;
-    this.player.velX = damp(this.player.velX, wantVx, 8.5, dt);
-    this.player.velZ = damp(this.player.velZ, wantVz, 8.5, dt);
+    const wantLen = Math.hypot(wantVx, wantVz);
+    const slope = wantLen > 0.2 ? getTerrainSlope(prevX, prevZ, wantVx / wantLen, wantVz / wantLen) : 0;
+    const slopeMult = THREE.MathUtils.clamp(1 - slope * 0.32, 0.74, 1.08);
+    this.player.velX = damp(this.player.velX, wantVx * slopeMult, 8.5, dt);
+    this.player.velZ = damp(this.player.velZ, wantVz * slopeMult, 8.5, dt);
     this.peternak.position.x += this.player.velX * dt;
     this.peternak.position.z += this.player.velZ * dt;
     this._resolveObstacles(this.peternak.position, prevX, prevZ);
+
+    const groundY = getTerrainHeight(this.peternak.position.x, this.peternak.position.z);
+    this.peternak.position.y = damp(this.peternak.position.y, groundY, 16, dt);
+    if (this.peternak.position.y >= 1.4 && !this.player.climbedNotified) {
+      this.player.climbedNotified = true;
+      if (this.callbacks.onHillClimbed) this.callbacks.onHillClimbed();
+    }
 
     // Real jump physics with gravity & landing squash feedback
     this.player.justLanded = false;
@@ -2003,6 +2176,7 @@ export class FarmScene {
 
     // Sync footsteps & landing sound with locomotion + notify nearby animals
     const ppx = this.peternak.position.x;
+    const ppy = this.peternak.position.y;
     const ppz = this.peternak.position.z;
     if (this.player.justLanded) {
       audio.playFootstep(this._getSurfaceAt(ppx, ppz), true);
@@ -2010,7 +2184,7 @@ export class FarmScene {
     }
     if (!this.orbit.overviewMode && !this.player.airborne && curSpeed > 0.35) {
       this.player.stepDist = (this.player.stepDist || 0) + curSpeed * dt;
-      const stepStride = this.player.running && curSpeed > 4.2 ? 1.75 : 1.35;
+      const stepStride = this.player.running && curSpeed > 4.2 ? 1.75 : this.player.crouching ? 1.1 : 1.35;
       if (this.player.stepDist >= stepStride) {
         this.player.stepDist -= stepStride;
         audio.playFootstep(this._getSurfaceAt(ppx, ppz), this.player.running && curSpeed > 4.2);
@@ -2034,21 +2208,42 @@ export class FarmScene {
       this.player.actionTimer -= dt;
       if (this.player.actionTimer <= 0) this.player.actionName = 'none';
     }
+    if (this.player.exprTimer > 0) {
+      this.player.exprTimer -= dt;
+      if (this.player.exprTimer <= 0) this.player.exprOverride = null;
+    }
+    const hourNow = (6 + (this.envState.dayProgress || 0) * 24) % 24;
+    const anyPoisoned = this.animalsStateRef.some((a) => a.status === 'poisoned');
+    const activeExpr = this.player.exprOverride
+      ? this.player.exprOverride
+      : this.player.airborne
+        ? 'semangat'
+        : this.player.crouching
+          ? 'fokus'
+          : anyPoisoned
+            ? 'cemas'
+            : ((hourNow >= 21 || hourNow < 5) && curSpeed < 0.25)
+              ? 'mengantuk'
+              : (this._charConfig.expression || 'senang');
+
     updateCharacterAnimation(
       this.peternak,
       {
         speedRatio: Math.min(1, curSpeed / Math.max(0.1, activeSpeed)),
         running: this.player.running && curSpeed > 1.0,
+        crouching: this.player.crouching,
+        slope,
         airborne: this.player.airborne,
         jumpY: this.player.jumpY,
         action: this.player.actionName,
-        justLanded: this.player.justLanded
+        justLanded: this.player.justLanded,
+        expression: activeExpr
       },
       dt,
       this.elapsed
     );
 
-    // 2. Smooth third-person camera follow + zoom
+    // 2. Smooth third-person camera follow + zoom + hill elevation
     const o = this.orbit;
     o.theta = damp(o.theta, o.goalTheta, 8.5, dt);
     o.radius = damp(o.radius, o.goalRadius, 7.5, dt);
@@ -2059,17 +2254,17 @@ export class FarmScene {
         : o.goalPhi;
     o.phi = damp(o.phi, dynamicPhi, 7.5, dt);
 
-    const focusX = o.overviewMode ? 0.5 : this.peternak.position.x + (o.charFocus ? 0 : this.player.velX * 0.24);
-    const focusZ = o.overviewMode ? 0.0 : this.peternak.position.z + (o.charFocus ? 0 : this.player.velZ * 0.24);
-    const focusY = o.overviewMode ? 1.1 : o.charFocus ? 1.25 : 1.2 + this.player.jumpY * 0.25;
+    const focusX = o.overviewMode ? 0.5 : ppx + (o.charFocus ? 0 : this.player.velX * 0.24);
+    const focusZ = o.overviewMode ? 0.0 : ppz + (o.charFocus ? 0 : this.player.velZ * 0.24);
+    const focusY = o.overviewMode ? 1.1 : o.charFocus ? ppy + 0.52 - (this.player.crouching ? 0.22 : 0) : ppy + 1.2 - (this.player.crouching ? 0.2 : 0) + this.player.jumpY * 0.25;
     o.target.x = damp(o.target.x, focusX, o.overviewMode ? 3.5 : 6.8, dt);
     o.target.y = damp(o.target.y, focusY, 6.5, dt);
     o.target.z = damp(o.target.z, focusZ, o.overviewMode ? 3.5 : 6.8, dt);
     this._updateCameraImmediate();
 
     // Gently move directional sunlight shadow box with Peternak following dynamic sun arc
-    this.sun.position.set(this.peternak.position.x + (this._sunOffsetX ?? 16), this._sunOffsetY ?? 26, this.peternak.position.z + 14);
-    this.sun.target.position.set(this.peternak.position.x, 0, this.peternak.position.z);
+    this.sun.position.set(ppx + (this._sunOffsetX ?? 16), ppy + (this._sunOffsetY ?? 26), ppz + 14);
+    this.sun.target.position.set(ppx, ppy, ppz);
 
     if (this.workshopWheel && this.isCraftingActive) {
       this.workshopWheel.rotation.x += dt * 2.4;
@@ -2315,7 +2510,95 @@ export class FarmScene {
       badge.innerHTML = `<span class="badge-name">${icon ? `<em>${icon}</em> ` : ''}${a.stage && a.stage !== 'adult' ? '🌱 ' : ''}${a.name}</span><span class="badge-bar"><i style="width:${Math.max(0, Math.round(a.health))}%;background:${hpColor}"></i></span>`;
     });
 
-    // 5. Proximity detection (closest among animal, farm plot, or world station)
+    // 4b. Smoothly update 3D NPCs (routines, terrain height, greeting & floating badges)
+    let closestNpc = null;
+    let closestNpcDist = 3.1;
+    const npcVisibleBadges = [];
+    this.npcMeshes.forEach((mesh, id) => {
+      const u = mesh.userData;
+      const target = u.npcTarget;
+      const dx = target.x - mesh.position.x;
+      const dz = target.z - mesh.position.z;
+      const distGoal = Math.hypot(dx, dz);
+      let speedRatio = 0;
+      if (distGoal > 0.35) {
+        const step = Math.min(distGoal, u.npcSpeed * dt);
+        mesh.position.x += (dx / distGoal) * step;
+        mesh.position.z += (dz / distGoal) * step;
+        mesh.rotation.y = dampAngle(mesh.rotation.y, Math.atan2(dx, dz), 6.0, dt);
+        speedRatio = 0.72;
+      }
+      mesh.position.y = damp(mesh.position.y, getTerrainHeight(mesh.position.x, mesh.position.z), 14, dt);
+
+      const pd = Math.hypot(mesh.position.x - ppx, mesh.position.z - ppz);
+      if (pd < closestNpcDist) {
+        closestNpcDist = pd;
+        closestNpc = { type: 'npc', id, data: u.npcMeta, pos: mesh.position, distance: pd };
+      }
+
+      if (u.npcExprTimer > 0) {
+        u.npcExprTimer -= dt;
+        if (u.npcExprTimer <= 0) u.npcExpr = null;
+      }
+      if (u.npcActionTimer > 0) {
+        u.npcActionTimer -= dt;
+        if (u.npcActionTimer <= 0) u.npcAction = null;
+      }
+
+      let activeAction = u.npcAction || u.npcActivity || 'idle';
+      let activeExpr = u.npcExpr || u.npcMeta?.appearance?.expression || 'senang';
+      if (pd < 3.4 && distGoal <= 0.35) {
+        mesh.rotation.y = dampAngle(mesh.rotation.y, Math.atan2(ppx - mesh.position.x, ppz - mesh.position.z), 6.0, dt);
+        if (!u.npcAction) activeAction = 'greeting';
+        if (!u.npcExpr) activeExpr = 'senang';
+      }
+
+      updateCharacterAnimation(
+        mesh,
+        {
+          speedRatio,
+          running: false,
+          crouching: false,
+          slope: 0,
+          airborne: false,
+          jumpY: 0,
+          action: speedRatio > 0.1 ? 'none' : activeAction,
+          justLanded: false,
+          expression: activeExpr
+        },
+        dt,
+        this.elapsed
+      );
+
+      const badge = this.npcBadges.get(id);
+      if (badge) {
+        if (pd > 26 || this.orbit.overviewMode) {
+          badge.style.display = 'none';
+        } else {
+          projVec.copy(mesh.position);
+          projVec.y += 2.25 * (u.npcMeta?.scale || 1);
+          projVec.project(this.camera);
+          if (projVec.z > 1) {
+            badge.style.display = 'none';
+          } else {
+            const sx = (projVec.x * 0.5 + 0.5) * w;
+            const sy = (-projVec.y * 0.5 + 0.5) * h;
+            const topSafe = w <= 720 ? 58 : 54;
+            if (sy < topSafe || sy > h - 20 || sx < 10 || sx > w - 10) {
+              badge.style.display = 'none';
+            } else {
+              npcVisibleBadges.push({ badge, x: sx, y: sy });
+            }
+          }
+        }
+      }
+    });
+    npcVisibleBadges.forEach(({ badge, x, y }) => {
+      badge.style.display = 'flex';
+      badge.style.transform = `translate(-50%, -100%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    });
+
+    // 5. Proximity detection (closest among NPC, animal, farm plot, or world station)
     let nearby = null;
     if (!this.orbit.overviewMode) {
       let closestPlot = null;
@@ -2332,22 +2615,26 @@ export class FarmScene {
       }
       const rawStation = this.chunks.getNearbyStation(ppx, ppz);
       const stationCandidate = rawStation ? { type: 'station', id: rawStation.id, data: rawStation, distance: rawStation.distance } : null;
-      const candidates = [closestAnimal, closestPlot, stationCandidate].filter(Boolean);
+      const candidates = [closestNpc, closestAnimal, closestPlot, stationCandidate].filter(Boolean);
       candidates.sort((a, b) => a.distance - b.distance);
       if (candidates.length > 0) {
         const winner = candidates[0];
         nearby = winner;
         this.proximityRing.visible = true;
-        if (winner.type === 'animal') {
-          this.proximityRing.position.set(winner.pos.x, 0.05, winner.pos.z);
+        if (winner.type === 'npc') {
+          this.proximityRing.position.set(winner.pos.x, getTerrainHeight(winner.pos.x, winner.pos.z) + 0.05, winner.pos.z);
+          const s = 1.05 + Math.sin(this.elapsed * 4.5) * 0.08;
+          this.proximityRing.scale.set(s, s, 1);
+        } else if (winner.type === 'animal') {
+          this.proximityRing.position.set(winner.pos.x, getTerrainHeight(winner.pos.x, winner.pos.z) + 0.05, winner.pos.z);
           const s = winner.radius * (1.02 + Math.sin(this.elapsed * 5) * 0.06);
           this.proximityRing.scale.set(s, s, 1);
         } else if (winner.type === 'plot') {
-          this.proximityRing.position.set(winner.pos.x, 0.05, winner.pos.z);
+          this.proximityRing.position.set(winner.pos.x, getTerrainHeight(winner.pos.x, winner.pos.z) + 0.05, winner.pos.z);
           const s = 1.05 + Math.sin(this.elapsed * 4.8) * 0.08;
           this.proximityRing.scale.set(s, s, 1);
         } else {
-          this.proximityRing.position.set(winner.data.x, 0.05, winner.data.z);
+          this.proximityRing.position.set(winner.data.x, getTerrainHeight(winner.data.x, winner.data.z) + 0.05, winner.data.z);
           const s = 1.65 + Math.sin(this.elapsed * 4.5) * 0.1;
           this.proximityRing.scale.set(s, s, 1);
         }

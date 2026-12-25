@@ -1237,3 +1237,371 @@ export const REGIONS = [
 
 export const REGION_MAP = Object.fromEntries(REGIONS.map((r) => [r.id, r]));
 
+// ===== FASE 5: SISTEM NPC 3D, RUTINITAS HARIAN, DIALOG, HUBUNGAN & MISI WARGA =====
+
+export const RELATIONSHIP_TIERS = [
+  { min: 0, label: 'Kenalan', icon: '👋', color: '#6b7280' },
+  { min: 20, label: 'Ramah', icon: '🙂', color: '#2a7f9e' },
+  { min: 45, label: 'Akrab', icon: '🤝', color: '#2b9348' },
+  { min: 70, label: 'Sahabat', icon: '💚', color: '#c97a16' },
+  { min: 90, label: 'Keluarga Desa', icon: '🌟', color: '#b5485d' }
+];
+
+export function getRelationshipTier(affinity = 0) {
+  let tier = RELATIONSHIP_TIERS[0];
+  for (const t of RELATIONSHIP_TIERS) {
+    if (affinity >= t.min) tier = t;
+  }
+  return tier;
+}
+
+export const NPCS = [
+  {
+    id: 'pak_budi',
+    name: 'Pak Budi',
+    role: 'Petani & Tetua Kebun',
+    icon: '👨‍🌾',
+    scale: 1.0,
+    personality: 'Hangat, sabar, dan kaya pengalaman berkebun.',
+    favorites: ['gandum', 'tepung_gandum'],
+    appearance: {
+      bodyType: 'b', skin: '#b6784c', faceShape: 'bulat', hairStyle: 'jambul',
+      hairColor: '#6c757d', eyeStyle: 'ramah', expression: 'senang',
+      shirt: 'rompi_peternak', pants: '#3a322c', shoes: '#6f482b',
+      hat: 'caping', accessory: 'celemek'
+    },
+    schedule: {
+      pagi: { x: 18.8, z: 2.8, region: 'green_valley', activity: 'work', label: 'Merawat kebun hijauan' },
+      siang: { x: 19.6, z: 0.4, region: 'green_valley', activity: 'work', label: 'Memeriksa jagung' },
+      sore: { x: -22.2, z: -3.2, region: 'little_village', activity: 'idle', label: 'Bersantai di Balai Desa' },
+      malam: { x: -23.5, z: -5.2, region: 'little_village', activity: 'sit', label: 'Istirahat malam' }
+    },
+    fallbackSlot: { x: 18.8, z: 2.8, region: 'green_valley', activity: 'work', label: 'Merawat kebun hijauan' },
+    dialogs: [
+      {
+        prompt: 'Selamat datang, Peternak! Tanah yang gembur dan disiram pagi hari membuat gandum cepat menguning.',
+        choices: [
+          { text: 'Terima kasih tipsnya, Pak!', reply: 'Sama-sama! Kalau panen gandum, jangan ragu diolah jadi tepung.', affinityDelta: 10, xp: 12, psych: { ketelitian: 2 }, npcExpr: 'semangat', playerExpr: 'senang' },
+          { text: 'Bapak tidak lelah kerja terus?', reply: 'Haha, kalau dikerjakan dengan tenang justru bikin hati senang.', affinityDelta: 12, xp: 12, psych: { empati: 3 }, npcExpr: 'senang', playerExpr: 'senang' },
+          { text: 'Saya cuma lewat sebentar.', reply: 'Tidak apa-apa, pintu kebun selalu terbuka untukmu.', affinityDelta: 4, xp: 5, psych: {}, npcExpr: 'netral', playerExpr: 'netral' }
+        ]
+      },
+      {
+        prompt: 'Lihat bukit kecil di timur laut kandangmu! Dari atas Bukit Pandang, seluruh lembah kelihatan indah.',
+        choices: [
+          { text: 'Wah, nanti saya coba mendaki!', reply: 'Mantap! Jangan lupa jaga langkah saat jalan menanjak ya.', affinityDelta: 11, xp: 12, psych: { keputusan: 2 }, npcExpr: 'semangat', playerExpr: 'semangat' },
+          { text: 'Apakah ada tanaman liar di sana?', reply: 'Kadang ada rumput segar dan Raka sering bermain di puncaknya.', affinityDelta: 9, xp: 10, psych: { ketelitian: 2 }, npcExpr: 'senang', playerExpr: 'kaget' }
+        ]
+      },
+      {
+        prompt: 'Rumput yang terkena pestisida sangat berbahaya bagi ternak. Selalu cuci atau periksa asalnya dulu.',
+        choices: [
+          { text: 'Siap, saya selalu baca label!', reply: 'Bagus sekali! Itu ciri Peternak yang bertanggung jawab.', affinityDelta: 12, xp: 14, psych: { ketelitian: 3 }, npcExpr: 'senang', playerExpr: 'fokus' },
+          { text: 'Oh begitu ya, saya baru tahu.', reply: 'Bagus sudah tahu sekarang. Papan Literasi di lumbung juga banyak petunjuknya.', affinityDelta: 8, xp: 10, psych: { ketelitian: 2 }, npcExpr: 'netral', playerExpr: 'kaget' }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'ibu_ratna',
+    name: 'Ibu Ratna',
+    role: 'Pedagang Koperasi',
+    icon: '👩‍🍳',
+    scale: 0.98,
+    personality: 'Ceria, teliti menghitung, dan senang berbagi resep desa.',
+    favorites: ['keju_artisan', 'kue_desa', 'selai_buah'],
+    appearance: {
+      bodyType: 'a', skin: '#d99b6c', faceShape: 'bulat', hairStyle: 'sanggul',
+      hairColor: '#2a1f1b', eyeStyle: 'ramah', expression: 'senang',
+      shirt: 'kebaya_hijau', pants: '#3a322c', shoes: '#6f482b',
+      hat: 'bando_bunga', accessory: 'syal'
+    },
+    schedule: {
+      pagi: { x: -13.2, z: 22.8, region: 'sunny_market', activity: 'greeting', label: 'Menyambut pembeli pasar' },
+      siang: { x: -13.2, z: 22.8, region: 'sunny_market', activity: 'idle', label: 'Menjaga Warung Koperasi' },
+      sore: { x: -14.8, z: 21.8, region: 'sunny_market', activity: 'work', label: 'Menata barang dagangan' },
+      malam: { x: -20.4, z: -4.6, region: 'little_village', activity: 'idle', label: 'Kembali ke Desa Kecil' }
+    },
+    fallbackSlot: { x: -13.2, z: 22.8, region: 'sunny_market', activity: 'idle', label: 'Menjaga Warung Koperasi' },
+    dialogs: [
+      {
+        prompt: 'Halo Peternak! Di Pasar Cerah ini semua hasil ternak dan olahan dibeli 15% lebih tinggi, lho!',
+        choices: [
+          { text: 'Wah untung banget, Bu!', reply: 'Iya dong! Apalagi kalau susu diolah dulu jadi Keju Nusantara.', affinityDelta: 10, xp: 12, psych: { keputusan: 2 }, npcExpr: 'semangat', playerExpr: 'semangat' },
+          { text: 'Koperasi Ibu selalu rapi ya.', reply: 'Terima kasih! Kerapian bikin pembeli nyaman memilih pakan aman.', affinityDelta: 12, xp: 12, psych: { empati: 2 }, npcExpr: 'senang', playerExpr: 'senang' },
+          { text: 'Saya mau lihat-lihat dulu.', reply: 'Silakan! Kalau butuh benih baru, cek tab Benih di toko ya.', affinityDelta: 5, xp: 6, psych: {}, npcExpr: 'netral', playerExpr: 'netral' }
+        ]
+      },
+      {
+        prompt: 'Kota Pelabuhan di timur jauh memberi bonus +25% untuk barang olahan. Cocok kalau kamu sudah punya stok keju!',
+        choices: [
+          { text: 'Terima kasih infonya, Bu!', reply: 'Senang bisa membantu usaha peternakanmu berkembang!', affinityDelta: 11, xp: 12, psych: { keputusan: 3 }, npcExpr: 'senang', playerExpr: 'kaget' },
+          { text: 'Saya suka mengolah di Rumah Olah.', reply: 'Hemat bahan, untung besar! Teruskan semangatmu, Peternak.', affinityDelta: 10, xp: 11, psych: { ketelitian: 2 }, npcExpr: 'semangat', playerExpr: 'senang' }
+        ]
+      },
+      {
+        prompt: 'Cuaca kadang cepat berubah. Kalau hujan turun, tanaman di ladang langsung terairi otomatis!',
+        choices: [
+          { text: 'Asyik, bisa hemat waktu!', reply: 'Betul! Waktumu bisa dipakai mengelus ternak atau ngobrol di desa.', affinityDelta: 10, xp: 10, psych: { regulasiEmosi: 2 }, npcExpr: 'senang', playerExpr: 'senang' },
+          { text: 'Ternak juga butuh tempat berteduh ya.', reply: 'Benar sekali! Tingkatkan kandang biar mereka makin nyaman.', affinityDelta: 12, xp: 13, psych: { empati: 3 }, npcExpr: 'semangat', playerExpr: 'fokus' }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'drh_sari',
+    name: 'drh. Sari',
+    role: 'Dokter Hewan Desa',
+    icon: '👩‍⚕️',
+    scale: 0.99,
+    personality: 'Teliti, tenang saat darurat, dan penuh kasih pada hewan.',
+    favorites: ['susu_murni', 'susu_kambing', 'buah_segar'],
+    appearance: {
+      bodyType: 'a', skin: '#f0c7a4', faceShape: 'tirus', hairStyle: 'hijab',
+      hairColor: '#5a3a29', eyeStyle: 'ramah', expression: 'netral',
+      shirt: 'kemeja_desa', pants: '#2b4162', shoes: '#d9d0be',
+      hat: 'tanpa_topi', accessory: 'kacamata'
+    },
+    schedule: {
+      pagi: { x: 3.4, z: -24.2, region: 'windy_hill', activity: 'idle', label: 'Menyiapkan klinik di Bukit Berangin' },
+      siang: { x: 2.2, z: -23.5, region: 'windy_hill', activity: 'work', label: 'Memeriksa catatan kesehatan' },
+      sore: { x: -2.8, z: -3.5, region: 'green_valley', activity: 'work', label: 'Menjenguk ternak di Lembah Hijau' },
+      malam: { x: 1.2, z: -25.2, region: 'windy_hill', activity: 'sit', label: 'Beristirahat di pos klinik' }
+    },
+    fallbackSlot: { x: 3.4, z: -24.2, region: 'windy_hill', activity: 'idle', label: 'Menyiapkan klinik di Bukit Berangin' },
+    dialogs: [
+      {
+        prompt: 'Hai Peternak! Senang melihatmu mendaki Bukit Berangin. Bagaimana kabar kesehatan hewan-hewanmu?',
+        choices: [
+          { text: 'Semua sehat dan terawat, Dok!', reply: 'Luar biasa! Rutin menyikat dan memberi air bersih memang kuncinya.', affinityDelta: 12, xp: 14, psych: { empati: 3 }, npcExpr: 'semangat', playerExpr: 'senang' },
+          { text: 'Apa pertolongan pertama saat keracunan?', reply: 'Pisahkan hewan agar tenang, lalu segera beri Arang Aktif & Oralit!', affinityDelta: 12, xp: 15, psych: { ketelitian: 3, regulasiEmosi: 2 }, npcExpr: 'fokus', playerExpr: 'fokus' },
+          { text: 'Hanya mau menyapa dokter.', reply: 'Terima kasih sudah mampir! Udara bukit di sini menyegarkan sekali.', affinityDelta: 6, xp: 8, psych: {}, npcExpr: 'senang', playerExpr: 'senang' }
+        ]
+      },
+      {
+        prompt: 'Hewan punya kepribadian berbeda. Ada yang pemalu, aktif, sampai yang suka mengikuti Peternak.',
+        choices: [
+          { text: 'Jadi harus sabar mendekati yang pemalu ya.', reply: 'Betul! Membungkuk sedikit saat mendekat membuat mereka merasa aman.', affinityDelta: 13, xp: 14, psych: { empati: 3 }, npcExpr: 'senang', playerExpr: 'senang' },
+          { text: 'Pantas sapi di kandang suka menoleh!', reply: 'Ia sedang mengenali suara dan ketenangan langkahmu.', affinityDelta: 10, xp: 11, psych: { empati: 2 }, npcExpr: 'semangat', playerExpr: 'kaget' }
+        ]
+      },
+      {
+        prompt: 'Jangan lupa dengarkan siaran Radio drh. Sari di papan klinik ini jika ingin melatih menyimak.',
+        choices: [
+          { text: 'Siap Dok, nanti saya dengarkan!', reply: 'Bagus! Pengetahuan yang baik menyelamatkan banyak nyawa ternak.', affinityDelta: 10, xp: 12, psych: { ketelitian: 2 }, npcExpr: 'senang', playerExpr: 'semangat' },
+          { text: 'Apakah Dokter butuh susu segar untuk uji gizi?', reply: 'Iya kebetulan! Cek tab Misi kalau kamu punya susu di tas.', affinityDelta: 12, xp: 12, psych: { empati: 2 }, npcExpr: 'semangat', playerExpr: 'senang' }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'bang_darmo',
+    name: 'Bang Darmo',
+    role: 'Nelayan & Penjaga Dermaga',
+    icon: '🎣',
+    scale: 1.03,
+    personality: 'Santai, humoris, dan hafal arah angin laut.',
+    favorites: ['telur_bebek', 'kue_desa', 'benang_wol'],
+    appearance: {
+      bodyType: 'b', skin: '#8a5533', faceShape: 'bulat', hairStyle: 'pendek',
+      hairColor: '#2a1f1b', eyeStyle: 'bulat', expression: 'senang',
+      shirt: 'biru_langit', pants: '#2b4162', shoes: '#231d19',
+      hat: 'topi_rimba', accessory: 'tas_selempang'
+    },
+    schedule: {
+      pagi: { x: 15.8, z: -2.0, region: 'green_valley', activity: 'fish', label: 'Memancing di sungai jembatan' },
+      siang: { x: 29.0, z: -22.8, region: 'blue_lake', activity: 'fish', label: 'Memancing di Danau Biru' },
+      sore: { x: 43.2, z: 0.8, region: 'harbor_town', activity: 'fish', label: 'Menjaga dermaga pelabuhan' },
+      malam: { x: 15.2, z: -2.5, region: 'green_valley', activity: 'sit', label: 'Santai dekat jembatan' }
+    },
+    fallbackSlot: { x: 15.8, z: -2.0, region: 'green_valley', activity: 'fish', label: 'Memancing di sungai jembatan' },
+    dialogs: [
+      {
+        prompt: 'Woi Peternak! Air sungai dekat jembatan jernih banget pagi ini, bikin pikiran langsung adem.',
+        choices: [
+          { text: 'Dapat ikan banyak, Bang?', reply: 'Baru dapat ketenangan dulu! Rezeki ikan menyusul pelan-pelan.', affinityDelta: 11, xp: 12, psych: { regulasiEmosi: 3 }, npcExpr: 'semangat', playerExpr: 'senang' },
+          { text: 'Air sungai bisa buat ternak juga?', reply: 'Yang paling aman tetap air sumur bersih atau mata air danau ya!', affinityDelta: 12, xp: 12, psych: { ketelitian: 2 }, npcExpr: 'netral', playerExpr: 'fokus' },
+          { text: 'Semangat mancingnya, Bang!', reply: 'Makasih! Mampir lagi kalau mau ngobrol santai.', affinityDelta: 6, xp: 7, psych: {}, npcExpr: 'senang', playerExpr: 'senang' }
+        ]
+      },
+      {
+        prompt: 'Kalau Danau Biru sudah terbuka, kamu bisa ambil air jernih dan kangkung segar gratis di dermaga!',
+        choices: [
+          { text: 'Mantap, bebek saya suka kangkung!', reply: 'Nah pas banget! Kangkung segar bikin bebek sehat dan lincah.', affinityDelta: 11, xp: 12, psych: { empati: 2 }, npcExpr: 'senang', playerExpr: 'semangat' },
+          { text: 'Suatu hari saya mau ke Pelabuhan juga.', reply: 'Keren! Mercusuarnya menyala terang banget pas malam hari.', affinityDelta: 10, xp: 11, psych: { keputusan: 2 }, npcExpr: 'semangat', playerExpr: 'kaget' }
+        ]
+      },
+      {
+        prompt: 'Kalau sedang buru-buru atau cemas, coba tarik napas pelan seperti ombak danau.',
+        choices: [
+          { text: 'Benar juga, jadi lebih tenang!', reply: 'Beternak itu perjalanan santai, bukan lomba lari.', affinityDelta: 12, xp: 13, psych: { regulasiEmosi: 3 }, npcExpr: 'senang', playerExpr: 'senang' },
+          { text: 'Siap kapten Darmo!', reply: 'Hahaha, bisa aja kamu!', affinityDelta: 10, xp: 10, psych: {}, npcExpr: 'semangat', playerExpr: 'semangat' }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'mbak_citra',
+    name: 'Mbak Citra',
+    role: 'Pengrajin & Penjaga Taman',
+    icon: '🎨',
+    scale: 0.96,
+    personality: 'Kreatif, lembut, dan gemar merangkai bunga serta wol.',
+    favorites: ['wol_domba', 'benang_wol', 'selai_buah'],
+    appearance: {
+      bodyType: 'a', skin: '#f0c7a4', faceShape: 'tirus', hairStyle: 'panjang',
+      hairColor: '#8d5524', eyeStyle: 'bulat', expression: 'senang',
+      shirt: 'batik_nusantara', pants: '#4f5d3e', shoes: '#d9d0be',
+      hat: 'bando_bunga', accessory: 'celemek'
+    },
+    schedule: {
+      pagi: { x: 5.8, z: -5.8, region: 'green_valley', activity: 'work', label: 'Belajar olah hasil di Rumah Olah' },
+      siang: { x: 7.2, z: 31.8, region: 'flower_garden', activity: 'work', label: 'Merawat Taman Bunga' },
+      sore: { x: 7.8, z: 32.8, region: 'flower_garden', activity: 'idle', label: 'Melukis bunga di gazebo' },
+      malam: { x: -21.2, z: -5.0, region: 'little_village', activity: 'sit', label: 'Merajut di Balai Desa' }
+    },
+    fallbackSlot: { x: 5.8, z: -5.8, region: 'green_valley', activity: 'work', label: 'Belajar olah hasil di Rumah Olah' },
+    dialogs: [
+      {
+        prompt: 'Hai Peternak! Roda Rumah Olah berputar indah ya saat kamu sedang membuat keju atau benang wol.',
+        choices: [
+          { text: 'Iya, saya juga suka gaya rambut Mbak!', reply: 'Hihi terima kasih! Kamu bisa ganti gaya rambut & ekspresi di tombol 🎨.', affinityDelta: 12, xp: 12, psych: { empati: 2 }, npcExpr: 'semangat', playerExpr: 'senang' },
+          { text: 'Benang wol bisa dipakai apa saja?', reply: 'Nilainya tinggi di pasar, apalagi di Kota Pelabuhan!', affinityDelta: 10, xp: 12, psych: { keputusan: 2 }, npcExpr: 'senang', playerExpr: 'kaget' },
+          { text: 'Semangat berkarya ya, Mbak!', reply: 'Terima kasih banyak! Sampai jumpa lagi.', affinityDelta: 6, xp: 8, psych: {}, npcExpr: 'senang', playerExpr: 'senang' }
+        ]
+      },
+      {
+        prompt: 'Taman Bunga di selatan punya buah berry segar dan benih bunga setiap beberapa saat.',
+        choices: [
+          { text: 'Wah cocok buat bikin selai buah!', reply: 'Benar! Selai buah manis buatan sendiri selalu laris.', affinityDelta: 11, xp: 12, psych: { ketelitian: 2 }, npcExpr: 'semangat', playerExpr: 'senang' },
+          { text: 'Pasti warnanya cantik sekali di sana.', reply: 'Iya, kupu-kupu dan bunga bermekaran tiap musim semi.', affinityDelta: 10, xp: 10, psych: { empati: 2 }, npcExpr: 'senang', playerExpr: 'senang' }
+        ]
+      },
+      {
+        prompt: 'Sesekali ganti warna pakaian atau topi biar suasana beternak makin ceria!',
+        choices: [
+          { text: 'Siap, saya mau coba bando bunga!', reply: 'Pasti cocok banget! Ekspresimu juga bisa berubah otomatis saat beraktivitas.', affinityDelta: 12, xp: 12, psych: { regulasiEmosi: 2 }, npcExpr: 'semangat', playerExpr: 'semangat' },
+          { text: 'Saya lebih suka caping tradisional.', reply: 'Klasik dan teduh! Identitas Peternak Nusantara banget.', affinityDelta: 10, xp: 10, psych: {}, npcExpr: 'senang', playerExpr: 'senang' }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'raka',
+    name: 'Raka',
+    role: 'Bocah Penjelajah Bukit',
+    icon: '🧒',
+    scale: 0.82,
+    personality: 'Lincah, penuh rasa ingin tahu, dan suka memanjat bukit!',
+    favorites: ['buah_segar', 'kue_desa', 'telur_segar'],
+    appearance: {
+      bodyType: 'a', skin: '#d99b6c', faceShape: 'bulat', hairStyle: 'ikal',
+      hairColor: '#2a1f1b', eyeStyle: 'bulat', expression: 'semangat',
+      shirt: 'kaos_tani', pants: '#3a322c', shoes: '#d9d0be',
+      hat: 'tanpa_topi', accessory: 'tas_selempang'
+    },
+    schedule: {
+      pagi: { x: 17.8, z: -13.6, region: 'green_valley', activity: 'play', label: 'Bermain di puncak Bukit Pandang' },
+      siang: { x: 18.0, z: -13.2, region: 'green_valley', activity: 'play', label: 'Melihat kandang dari bukit' },
+      sore: { x: -20.0, z: -1.8, region: 'little_village', activity: 'play', label: 'Bermain di Desa Kecil' },
+      malam: { x: -22.5, z: -5.5, region: 'little_village', activity: 'idle', label: 'Mendengar dongeng di rumah' }
+    },
+    fallbackSlot: { x: 17.8, z: -13.6, region: 'green_valley', activity: 'play', label: 'Bermain di puncak Bukit Pandang' },
+    dialogs: [
+      {
+        prompt: 'Waaah Kak Peternak berhasil naik ke bukit! Dari sini kandang ayam sama sungai kelihatan keren banget kan?',
+        choices: [
+          { text: 'Iya seru banget, Raka!', reply: 'Horeee! Coba tekan tombol membungkuk 🙇 biar kayak lagi mengintip kelinci!', affinityDelta: 14, xp: 15, psych: { empati: 3 }, npcExpr: 'semangat', playerExpr: 'semangat' },
+          { text: 'Hati-hati ya main di puncak bukit.', reply: 'Siap Kak! Aku selalu turun pelan-pelan kok.', affinityDelta: 11, xp: 12, psych: { regulasiEmosi: 2 }, npcExpr: 'senang', playerExpr: 'fokus' },
+          { text: 'Kamu suka hewan apa?', reply: 'Suka kelinci sama kuda! Tapi paling lucu pas anak ayam menetas.', affinityDelta: 10, xp: 10, psych: { empati: 2 }, npcExpr: 'semangat', playerExpr: 'senang' }
+        ]
+      },
+      {
+        prompt: 'Tadi aku lihat Kakak bisa ganti ekspresi wajah! Paling keren kalau lagi kaget 😮!',
+        choices: [
+          { text: 'Haha iya, ini buat seru-seruan!', reply: 'Keren banget Kak! Nanti kita main ke Bukit Berangin juga ya!', affinityDelta: 12, xp: 12, psych: { regulasiEmosi: 2 }, npcExpr: 'semangat', playerExpr: 'kaget' },
+          { text: 'Raka rajin belajar baca juga nggak?', reply: 'Rajin dong! Aku paling suka baca nama-nama hewan di papan!', affinityDelta: 12, xp: 13, psych: { ketelitian: 2 }, npcExpr: 'senang', playerExpr: 'senang' }
+        ]
+      },
+      {
+        prompt: 'Kalau ada hewan yang sedih, aku suka elus pelan biar dia senang lagi!',
+        choices: [
+          { text: 'Hebat! Kamu calon Peternak baik!', reply: 'Hehehe makasih Kak! Jadi semangat belajar merawat ternak!', affinityDelta: 13, xp: 14, psych: { empati: 3 }, npcExpr: 'semangat', playerExpr: 'senang' },
+          { text: 'Jangan lupa cuci tangan sesudahnya ya.', reply: 'Siap! Habis pegang hewan harus bersih!', affinityDelta: 11, xp: 12, psych: { ketelitian: 3 }, npcExpr: 'senang', playerExpr: 'fokus' }
+        ]
+      }
+    ]
+  }
+];
+
+export const NPC_MAP = Object.fromEntries(NPCS.map((n) => [n.id, n]));
+
+export const SOCIAL_QUESTS = [
+  {
+    id: 'q_budi_gandum',
+    npcId: 'pak_budi',
+    title: 'Panen Gandum untuk Lumbung Desa',
+    desc: 'Antarkan 1 Gandum Emas atau 1 Tepung Gandum kepada Pak Budi.',
+    anyOf: ['gandum', 'tepung_gandum'],
+    qty: 1,
+    rewardCoins: 45,
+    rewardXp: 25,
+    rewardAffinity: 15
+  },
+  {
+    id: 'q_ratna_olahan',
+    npcId: 'ibu_ratna',
+    title: 'Cicipi Olahan Peternakan',
+    desc: 'Bawakan 1 Keju Nusantara atau 1 Kue Bolu Desa untuk Warung Koperasi.',
+    anyOf: ['keju_artisan', 'kue_desa'],
+    qty: 1,
+    rewardCoins: 65,
+    rewardXp: 30,
+    rewardAffinity: 18
+  },
+  {
+    id: 'q_sari_susu',
+    npcId: 'drh_sari',
+    title: 'Sampel Gizi Susu Segar',
+    desc: 'Serahkan 1 Susu Murni atau 1 Susu Kambing ke drh. Sari di Bukit Berangin.',
+    anyOf: ['susu_murni', 'susu_kambing'],
+    qty: 1,
+    rewardCoins: 55,
+    rewardXp: 30,
+    rewardAffinity: 18
+  },
+  {
+    id: 'q_darmo_telur',
+    npcId: 'bang_darmo',
+    title: 'Bekal Telur Melaut',
+    desc: 'Antarkan 1 Telur Segar atau 1 Telur Bebek kepada Bang Darmo.',
+    anyOf: ['telur_segar', 'telur_bebek'],
+    qty: 1,
+    rewardCoins: 45,
+    rewardXp: 25,
+    rewardAffinity: 15
+  },
+  {
+    id: 'q_citra_buah',
+    npcId: 'mbak_citra',
+    title: 'Bahan Kerajinan & Selai',
+    desc: 'Bawakan 1 Buah Berry Segar atau 1 Wol Domba untuk Mbak Citra.',
+    anyOf: ['buah_segar', 'wol_domba'],
+    qty: 1,
+    rewardCoins: 55,
+    rewardXp: 28,
+    rewardAffinity: 16
+  },
+  {
+    id: 'q_raka_bukit',
+    npcId: 'raka',
+    title: 'Tantangan Mendaki Bukit',
+    desc: 'Daki Bukit Pandang atau Bukit Berangin lalu sapa Raka!',
+    type: 'visit_hill',
+    rewardCoins: 40,
+    rewardXp: 25,
+    rewardAffinity: 18
+  }
+];
+
+

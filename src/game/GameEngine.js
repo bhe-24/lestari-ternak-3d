@@ -14,7 +14,11 @@ import {
   SEASONS,
   WEATHER_MAP,
   REGIONS,
-  REGION_MAP
+  REGION_MAP,
+  NPCS,
+  NPC_MAP,
+  SOCIAL_QUESTS,
+  getRelationshipTier
 } from '../data/content.js';
 import { DEFAULT_CHARACTER } from '../scene/CharacterModel.js';
 import { audio, DEFAULT_AUDIO_SETTINGS } from './AudioManager.js';
@@ -77,6 +81,15 @@ function defaultWorld() {
   };
 }
 
+function defaultSocial() {
+  const npcs = {};
+  NPCS.forEach((n) => {
+    npcs[n.id] = { affinity: 0, talkedDay: 0, giftedDay: 0, dialogIdx: 0 };
+  });
+  const quests = SOCIAL_QUESTS.map((q) => ({ id: q.id, status: 'available' })); // available | accepted | done
+  return { npcs, quests, climbedHill: false, talkedRakaHill: false };
+}
+
 function pickWeightedWeather(season, regionId) {
   if (regionId === 'snow_valley') {
     return Math.random() < 0.65 ? 'bersalju' : 'berkabut';
@@ -116,7 +129,7 @@ export function withAnimalDefaults(a) {
 
 function makeInitialState() {
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     started: false,
     level: 1,
     xp: 0,
@@ -146,6 +159,7 @@ function makeInitialState() {
     craftingQueue: [],
     upgrades: defaultUpgrades(),
     world: defaultWorld(),
+    social: defaultSocial(),
     inventory: {
       dedak_segar: 3,
       jagung_pipil: 2,
@@ -283,6 +297,12 @@ export class GameEngine {
         parsed.schemaVersion = 3;
       }
 
+      if (!parsed.schemaVersion || parsed.schemaVersion < 4) {
+        parsed.character = { ...DEFAULT_CHARACTER, ...(parsed.character || {}) };
+        parsed.social = defaultSocial();
+        parsed.schemaVersion = 4;
+      }
+
       // Defensive hydration
       parsed.plots = Array.isArray(parsed.plots) && parsed.plots.length === 6 ? parsed.plots : makeStarterPlots();
       parsed.craftingQueue = Array.isArray(parsed.craftingQueue) ? parsed.craftingQueue : [];
@@ -292,6 +312,16 @@ export class GameEngine {
         ...(parsed.world || {}),
         unlockedRegions: Array.isArray(parsed.world?.unlockedRegions) ? parsed.world.unlockedRegions : [...DEFAULT_UNLOCKED_REGIONS],
         stationCooldowns: parsed.world?.stationCooldowns || {}
+      };
+      const baseSoc = defaultSocial();
+      parsed.social = {
+        ...baseSoc,
+        ...(parsed.social || {}),
+        npcs: { ...baseSoc.npcs, ...(parsed.social?.npcs || {}) },
+        quests: SOCIAL_QUESTS.map((q) => {
+          const found = (parsed.social?.quests || []).find((x) => x.id === q.id);
+          return found ? { ...found } : { id: q.id, status: 'available' };
+        })
       };
       return parsed;
     } catch {
@@ -1266,6 +1296,146 @@ export class GameEngine {
     this.save();
     this._emit();
     return { ok: true, message: `${r.msg} (+14 XP)` };
+  }
+
+  // ===== FASE 5: SISTEM NPC, DIALOG, HADIAH, HUBUNGAN & MISI WARGA =====
+
+  getNpcState(npcId) {
+    const base = this.state.social?.npcs?.[npcId] || { affinity: 0, talkedDay: 0, giftedDay: 0, dialogIdx: 0 };
+    return { ...base, tier: getRelationshipTier(base.affinity || 0) };
+  }
+
+  getNpcScheduleSlot(npcId) {
+    const npc = NPC_MAP[npcId];
+    if (!npc) return null;
+    const phase = this.getTimeInfo().phase;
+    const slot = npc.schedule?.[phase] || npc.fallbackSlot;
+    if (slot && this.isRegionUnlocked(slot.region)) return slot;
+    return npc.fallbackSlot || slot;
+  }
+
+  talkToNpc(npcId, choiceIndex = 0) {
+    const npc = NPC_MAP[npcId];
+    if (!npc) return { ok: false, message: 'Warga tidak ditemukan.' };
+    const st = this.state.social.npcs[npcId] || (this.state.social.npcs[npcId] = { affinity: 0, talkedDay: 0, giftedDay: 0, dialogIdx: 0 });
+    const dNode = npc.dialogs[st.dialogIdx % npc.dialogs.length];
+    const choice = dNode.choices[choiceIndex] || dNode.choices[0];
+    const firstToday = st.talkedDay !== this.state.day;
+    const gainAff = firstToday ? choice.affinityDelta : Math.max(2, Math.round(choice.affinityDelta * 0.4));
+    st.affinity = clamp((st.affinity || 0) + gainAff, 0, 100);
+    st.talkedDay = this.state.day;
+    st.dialogIdx = (st.dialogIdx + 1) % npc.dialogs.length;
+
+    if (npcId === 'raka') {
+      this.state.social.talkedRakaHill = true;
+    }
+    if (choice.psych) this.addPsych(choice.psych);
+    this.addXP(firstToday ? (choice.xp || 10) : 4);
+    this.logJournal(`Ngobrol bersama ${npc.name} (+${gainAff} keakraban).`, 'good');
+    audio.play('correct');
+    if (this.callbacks.onNpcReact) this.callbacks.onNpcReact(npcId, choice.npcExpr || 'senang', choice.playerExpr || 'senang');
+    this.save();
+    this._emit();
+    return {
+      ok: true,
+      reply: choice.reply,
+      affinityDelta: gainAff,
+      npcExpr: choice.npcExpr || 'senang',
+      playerExpr: choice.playerExpr || 'senang',
+      tier: getRelationshipTier(st.affinity)
+    };
+  }
+
+  giftNpc(npcId, itemId) {
+    const npc = NPC_MAP[npcId];
+    const prod = PRODUCT_MAP[itemId];
+    if (!npc || !prod) return { ok: false, message: 'Barang hadiah tidak valid.' };
+    const st = this.state.social.npcs[npcId] || (this.state.social.npcs[npcId] = { affinity: 0, talkedDay: 0, giftedDay: 0, dialogIdx: 0 });
+    if (st.giftedDay === this.state.day) {
+      return { ok: false, message: `Kamu sudah memberi hadiah kepada ${npc.name} hari ini.` };
+    }
+    if ((this.state.inventory[itemId] || 0) <= 0) {
+      return { ok: false, message: 'Stok barang kosong.' };
+    }
+    this.state.inventory[itemId] -= 1;
+    st.giftedDay = this.state.day;
+    const isFav = (npc.favorites || []).includes(itemId);
+    const gainAff = isFav ? 16 : 8;
+    st.affinity = clamp((st.affinity || 0) + gainAff, 0, 100);
+    this.addPsych({ empati: isFav ? 4 : 2 });
+    this.addXP(isFav ? 20 : 10);
+    const msg = isFav
+      ? `${npc.name} sangat senang! "${prod.name} favoritku! Terima kasih banyak, Peternak!" (+${gainAff} keakraban)`
+      : `${npc.name} tersenyum: "Wah terima kasih ${prod.name}-nya, Peternak!" (+${gainAff} keakraban)`;
+    this.logJournal(`Memberi hadiah ${prod.name} kepada ${npc.name} (+${gainAff} keakraban).`, 'good');
+    audio.play(isFav ? 'levelup' : 'pickup');
+    if (this.callbacks.onNpcReact) this.callbacks.onNpcReact(npcId, isFav ? 'semangat' : 'senang', 'senang');
+    this.save();
+    this._emit();
+    return { ok: true, isFav, message: msg, affinityDelta: gainAff };
+  }
+
+  getSocialQuestStatus(questId) {
+    return this.state.social?.quests?.find((q) => q.id === questId)?.status || 'available';
+  }
+
+  acceptSocialQuest(questId) {
+    const q = SOCIAL_QUESTS.find((x) => x.id === questId);
+    const entry = this.state.social?.quests?.find((x) => x.id === questId);
+    if (!q || !entry) return { ok: false, message: 'Misi tidak ditemukan.' };
+    if (entry.status === 'done') return { ok: false, message: 'Misi ini sudah selesai.' };
+    entry.status = 'accepted';
+    audio.play('click');
+    this.logJournal(`Menerima misi warga: "${q.title}".`, 'info');
+    this.save();
+    this._emit();
+    return { ok: true, message: `Misi diterima: ${q.title}` };
+  }
+
+  canCompleteSocialQuest(questId) {
+    const q = SOCIAL_QUESTS.find((x) => x.id === questId);
+    if (!q) return false;
+    if (this.getSocialQuestStatus(questId) === 'done') return false;
+    if (q.type === 'visit_hill') {
+      return !!(this.state.social?.climbedHill && this.state.social?.talkedRakaHill);
+    }
+    return (q.anyOf || []).some((id) => (this.state.inventory[id] || 0) >= (q.qty || 1));
+  }
+
+  completeSocialQuest(questId) {
+    const q = SOCIAL_QUESTS.find((x) => x.id === questId);
+    const entry = this.state.social?.quests?.find((x) => x.id === questId);
+    if (!q || !entry || entry.status === 'done') return { ok: false, message: 'Misi tidak tersedia.' };
+    if (!this.canCompleteSocialQuest(questId)) {
+      return { ok: false, message: q.type === 'visit_hill' ? 'Daki Bukit Pandang/Berangin lalu sapa Raka terlebih dahulu!' : 'Barang yang diminta belum tersedia di tas.' };
+    }
+    if (q.anyOf) {
+      const pick = q.anyOf.find((id) => (this.state.inventory[id] || 0) >= (q.qty || 1));
+      if (pick) this.state.inventory[pick] -= (q.qty || 1);
+    }
+    entry.status = 'done';
+    this.state.coins += q.rewardCoins || 40;
+    const npcSt = this.state.social.npcs[q.npcId];
+    if (npcSt) npcSt.affinity = clamp((npcSt.affinity || 0) + (q.rewardAffinity || 15), 0, 100);
+    this.addPsych({ empati: 4, keputusan: 3 });
+    this.addXP(q.rewardXp || 25);
+    this.logJournal(`Misi warga selesai: "${q.title}" (+${q.rewardCoins} koin)!`, 'levelup');
+    audio.play('levelup');
+    if (this.callbacks.onNpcReact) this.callbacks.onNpcReact(q.npcId, 'semangat', 'semangat');
+    this.save();
+    this._emit();
+    return { ok: true, message: `Misi "${q.title}" selesai! +${q.rewardCoins} Koin, +${q.rewardXp} XP` };
+  }
+
+  recordHillClimb() {
+    if (this.state.social?.climbedHill) return false;
+    this.state.social.climbedHill = true;
+    this.addXP(15);
+    this.logJournal('Peternak berhasil mendaki puncak bukit di desa Nusantara!', 'good');
+    audio.play('levelup');
+    this.save();
+    this._emit();
+    return true;
   }
 
   getActiveMission() {
