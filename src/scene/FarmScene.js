@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import {
   createAnimalModel,
-  createPeternakModel,
   updateAnimalAnimation,
-  updatePeternakAnimation,
   damp,
   dampAngle
 } from './AnimalModels.js';
+import {
+  createModularCharacter,
+  applyCharacterAppearance,
+  updateCharacterAnimation,
+  DEFAULT_CHARACTER
+} from './CharacterModel.js';
 import { WorldChunkManager, WORLD_STATIONS } from './WorldChunks.js';
 
 export const ZONES = {
@@ -27,7 +31,7 @@ export class FarmScene {
 
     this.camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.2, 110);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -48,25 +52,42 @@ export class FarmScene {
       lastX: 0,
       lastY: 0,
       pinchDist: 0,
-      overviewMode: true
+      overviewMode: true,
+      charFocus: false,
+      savedRadius: 15.5,
+      savedPhi: 0.92
     };
 
-    // Free-roaming Peternak state
+    // Free-roaming Peternak state with run/jump/action animation blending
     this.player = {
       velX: 0,
       velZ: 0,
-      speed: 5.6,
+      speed: 5.4,
+      runSpeed: 8.6,
+      running: false,
+      jumpY: 0,
+      jumpVel: 0,
+      airborne: false,
+      justLanded: false,
       joyX: 0,
       joyY: 0,
       walkGoal: null, // THREE.Vector3 | null
+      actionName: 'none',
       actionTimer: 0,
       keys: new Set()
     };
 
+    this.settings = {
+      quality: 'medium',
+      targetFps: 60
+    };
+    this._frameInterval = 1000 / 60;
+    this._lastFrameTime = 0;
+
     this.coreObstacles = [
       { x: -0.6, z: -7.8, r: 3.4 },  // main barn
       { x: -8.4, z: -0.3, r: 1.8 },  // chicken coop
-      { x: 8.8, z: -2.5, r: 2.3 }    // kerbau pond center (walkable edge around)
+      { x: 8.8, z: -2.5, r: 2.3 }    // kerbau pond center
     ];
 
     this.raycaster = new THREE.Raycaster();
@@ -76,6 +97,10 @@ export class FarmScene {
     this.animalBadges = new Map();
     this.particles = [];
     this.clouds = [];
+    this.streamRipples = [];
+    this.grassData = [];
+    this.grassMesh = null;
+    this.grassDummy = new THREE.Object3D();
     this.waterMesh = null;
     this.selectionRing = null;
     this.proximityRing = null;
@@ -84,6 +109,7 @@ export class FarmScene {
     this.lastNearbyKey = '';
     this.lastZoneName = 'Kandang Utama';
     this.lastChunkUpdate = 0;
+    this._charConfig = { ...DEFAULT_CHARACTER };
 
     this.clock = new THREE.Clock();
     this.elapsed = 0;
@@ -91,6 +117,8 @@ export class FarmScene {
 
     this._buildLighting();
     this._buildCoreFarm();
+    this._buildStreamAndBridge();
+    this._buildInteractiveGrass();
     this._buildRings();
     this._buildPeternak();
     this.chunks = new WorldChunkManager(this.scene);
@@ -421,10 +449,167 @@ export class FarmScene {
     this.scene.add(this.walkTargetRing);
   }
 
+  _buildStreamAndBridge() {
+    // Gentle sunlit stream running north-south east of the barn toward Perkebunan Hijauan
+    const bankMat = new THREE.MeshStandardMaterial({ color: 0x9e835c, roughness: 0.95 });
+    const streamMat = new THREE.MeshStandardMaterial({
+      color: 0x43a1c2,
+      roughness: 0.16,
+      metalness: 0.14,
+      transparent: true,
+      opacity: 0.88
+    });
+
+    const bank = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.06, 28), bankMat);
+    bank.position.set(13.8, 0.015, 0.5);
+    bank.receiveShadow = true;
+    this.scene.add(bank);
+
+    const water = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.05, 27.6), streamMat);
+    water.position.set(13.8, 0.045, 0.5);
+    water.receiveShadow = true;
+    this.scene.add(water);
+
+    // Animated water foam/shimmer strips flowing smoothly downstream
+    const rippleMat = new THREE.MeshBasicMaterial({ color: 0xe6f8ff, transparent: true, opacity: 0.45 });
+    for (let i = 0; i < 8; i++) {
+      const r = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.015, 0.24), rippleMat);
+      r.position.set(13.8 + (i % 2 === 0 ? -0.42 : 0.42), 0.08, -12 + i * 3.4);
+      r.userData = { speed: 1.8 + (i % 3) * 0.25 };
+      this.streamRipples.push(r);
+      this.scene.add(r);
+    }
+
+    // Charming wooden footbridge crossing at the main path (z = -0.8)
+    const bridge = new THREE.Group();
+    bridge.position.set(13.8, 0, -0.8);
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.88 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x6f451f, roughness: 0.9 });
+    for (let i = -4; i <= 4; i++) {
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 2.5), woodMat);
+      const arcY = 0.24 + (1 - Math.abs(i) / 4) * 0.18;
+      plank.position.set(i * 0.48, arcY, 0);
+      plank.castShadow = true;
+      plank.receiveShadow = true;
+      bridge.add(plank);
+    }
+    [-1.12, 1.12].forEach((zSide) => {
+      [-1.7, 0, 1.7].forEach((xPost) => {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.95, 0.14), railMat);
+        post.position.set(xPost, 0.62, zSide);
+        post.castShadow = true;
+        bridge.add(post);
+      });
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.1, 0.12), railMat);
+      rail.position.set(0, 1.0, zSide);
+      rail.castShadow = true;
+      bridge.add(rail);
+    });
+    this.scene.add(bridge);
+  }
+
+  _buildInteractiveGrass() {
+    // Low-draw-call InstancedMesh grass tufts swaying in wind and reacting to Peternak footsteps
+    const count = 220;
+    const geo = new THREE.ConeGeometry(0.1, 0.46, 4);
+    geo.translate(0, 0.23, 0);
+    const mat = new THREE.MeshStandardMaterial({ color: 0x4ea043, roughness: 0.9, metalness: 0.0 });
+    const mesh = new THREE.InstancedMesh(geo, mat, count);
+    mesh.receiveShadow = true;
+
+    let placed = 0;
+    let seed = 42;
+    const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+
+    while (placed < count) {
+      const gx = (rand() - 0.5) * 44;
+      const gz = (rand() - 0.5) * 38;
+      // Keep dirt paths, pond, barn, and stream clear
+      if (Math.abs(gz + 0.8) < 2.2) continue;
+      if (Math.abs(gx - 13.8) < 2.4) continue;
+      if (Math.hypot(gx + 0.6, gz + 7.8) < 5.2) continue;
+      if (Math.hypot(gx - 8.8, gz + 2.5) < 3.8) continue;
+      const scale = 0.72 + rand() * 0.68;
+      const phase = rand() * Math.PI * 2;
+      this.grassData.push({ x: gx, z: gz, scale, phase, bendX: 0, bendZ: 0 });
+      this.grassDummy.position.set(gx, 0, gz);
+      this.grassDummy.scale.set(1, scale, 1);
+      this.grassDummy.rotation.set(0, rand() * Math.PI, 0);
+      this.grassDummy.updateMatrix();
+      mesh.setMatrixAt(placed, this.grassDummy.matrix);
+      placed += 1;
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    this.grassMesh = mesh;
+    this.scene.add(mesh);
+  }
+
   _buildPeternak() {
-    this.peternak = createPeternakModel();
+    this.peternak = createModularCharacter(this._charConfig);
     this.peternak.position.set(-0.6, 0, -1.2);
     this.scene.add(this.peternak);
+  }
+
+  updateCharacterAppearance(config) {
+    this._charConfig = { ...DEFAULT_CHARACTER, ...config };
+    if (this.peternak) applyCharacterAppearance(this.peternak, this._charConfig);
+  }
+
+  setCharacterFocus(enabled) {
+    this.orbit.charFocus = enabled;
+    if (enabled) {
+      this.orbit.savedRadius = this.orbit.goalRadius;
+      this.orbit.savedPhi = this.orbit.goalPhi;
+      this.orbit.goalRadius = 5.4;
+      this.orbit.goalPhi = 1.24;
+      this.orbit.goalTheta = this.peternak.rotation.y + 0.15;
+    } else {
+      this.orbit.goalRadius = this.orbit.savedRadius || 15.5;
+      this.orbit.goalPhi = this.orbit.savedPhi || 0.92;
+    }
+  }
+
+  setRunning(flag) {
+    this.player.running = !!flag;
+  }
+
+  jump() {
+    if (this.orbit.overviewMode || this.player.airborne) return false;
+    this.player.airborne = true;
+    this.player.jumpVel = 6.2;
+    this.spawnParticles('feed', this.peternak.position.clone().add(new THREE.Vector3(0, 0.15, 0)));
+    return true;
+  }
+
+  playCharacterAction(action = 'pet', duration = 1.35) {
+    this.player.actionName = action;
+    this.player.actionTimer = duration;
+  }
+
+  applyQualitySettings({ quality = 'medium', targetFps = 60 }) {
+    this.settings = { quality, targetFps };
+    this._frameInterval = 1000 / (targetFps === 30 ? 30 : 60);
+    const dpr = window.devicePixelRatio || 1;
+    if (quality === 'low') {
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+      this.scene.fog = new THREE.Fog(0xd4edf8, 18, 38);
+      if (this.grassMesh) this.grassMesh.visible = false;
+      this.chunks.setSightDistance(30);
+    } else if (quality === 'high') {
+      this.renderer.setPixelRatio(Math.min(dpr, 2));
+      this.renderer.shadowMap.enabled = true;
+      this.scene.fog = new THREE.Fog(0xd4edf8, 28, 64);
+      if (this.grassMesh) this.grassMesh.visible = true;
+      this.chunks.setSightDistance(52);
+    } else {
+      this.renderer.setPixelRatio(Math.min(dpr, 1.5));
+      this.renderer.shadowMap.enabled = true;
+      this.scene.fog = new THREE.Fog(0xd4edf8, 24, 52);
+      if (this.grassMesh) this.grassMesh.visible = true;
+      this.chunks.setSightDistance(44);
+    }
+    this.sun.castShadow = this.renderer.shadowMap.enabled;
   }
 
   setOverviewMode(enabled) {
@@ -535,7 +720,15 @@ export class FarmScene {
   triggerCareAction(animalId, particleType = 'heart') {
     const mesh = this.animalMeshes.get(animalId);
     if (!mesh) return;
-    this.player.actionTimer = 1.4;
+    const animMap = {
+      heart: 'pet',
+      feed: 'feed',
+      water: 'feed',
+      heal: 'pet',
+      levelup: 'greeting',
+      poison: 'greeting'
+    };
+    this.playCharacterAction(animMap[particleType] || 'pet', 1.35);
     this.spawnParticles(particleType, mesh.position.clone().add(new THREE.Vector3(0, mesh.userData.badgeHeight * 0.65, 0)));
   }
 
@@ -695,11 +888,25 @@ export class FarmScene {
 
   _updateCameraImmediate() {
     const { theta, phi, radius, target } = this.orbit;
-    this.camera.position.set(
-      target.x + radius * Math.sin(phi) * Math.sin(theta),
-      target.y + radius * Math.cos(phi),
-      target.z + radius * Math.sin(phi) * Math.cos(theta)
-    );
+    let cx = target.x + radius * Math.sin(phi) * Math.sin(theta);
+    let cy = Math.max(1.15, target.y + radius * Math.cos(phi));
+    let cz = target.z + radius * Math.sin(phi) * Math.cos(theta);
+
+    // Lightweight anti-clip: keep camera gently pulled clear of main barn/solid landmarks
+    if (!this.orbit.overviewMode) {
+      const solidWalls = [...this.coreObstacles.slice(0, 2), ...this.chunks.getObstacles()];
+      for (const o of solidWalls) {
+        const dx = cx - o.x;
+        const dz = cz - o.z;
+        const dist = Math.hypot(dx, dz);
+        const padR = o.r + 0.9;
+        if (dist > 0.01 && dist < padR && cy < 4.5) {
+          cy = Math.max(cy, 4.6);
+        }
+      }
+    }
+
+    this.camera.position.set(cx, cy, cz);
     this.camera.lookAt(target);
   }
 
@@ -707,6 +914,8 @@ export class FarmScene {
     return {
       player: { x: +this.peternak.position.x.toFixed(1), z: +this.peternak.position.z.toFixed(1) },
       zone: this.lastZoneName,
+      quality: this.settings.quality,
+      targetFps: this.settings.targetFps,
       chunks: this.chunks.getStats()
     };
   }
@@ -714,9 +923,11 @@ export class FarmScene {
   start() {
     if (this._running) return;
     this._running = true;
-    const loop = () => {
+    const loop = (now = performance.now()) => {
       if (!this._running) return;
       this._raf = requestAnimationFrame(loop);
+      if (now - this._lastFrameTime < this._frameInterval - 1) return;
+      this._lastFrameTime = now;
       const dt = Math.min(0.05, this.clock.getDelta());
       this.elapsed += dt;
       this._tick(dt);
@@ -735,27 +946,26 @@ export class FarmScene {
     if (this.player.keys.has('KeyD') || this.player.keys.has('ArrowRight')) ix += 1;
 
     const inputLen = Math.hypot(ix, iy);
+    const activeSpeed = this.player.running ? this.player.runSpeed : this.player.speed;
     let wantVx = 0;
     let wantVz = 0;
 
-    if (!this.orbit.overviewMode && inputLen > 0.06) {
+    if (!this.orbit.overviewMode && !this.orbit.charFocus && inputLen > 0.06) {
       const clampLen = Math.min(1, inputLen);
       const nx = ix / inputLen;
       const ny = iy / inputLen;
-      // Camera-relative horizontal basis
       const sinT = Math.sin(this.orbit.theta);
       const cosT = Math.cos(this.orbit.theta);
-      // Forward into screen is (-sinT, -cosT); right on screen is (cosT, -sinT)
-      wantVx = (nx * cosT + ny * sinT) * this.player.speed * clampLen;
-      wantVz = (-nx * sinT + ny * cosT) * this.player.speed * clampLen;
+      wantVx = (nx * cosT + ny * sinT) * activeSpeed * clampLen;
+      wantVz = (-nx * sinT + ny * cosT) * activeSpeed * clampLen;
       this.player.walkGoal = null;
       this.walkTargetRing.visible = false;
-    } else if (!this.orbit.overviewMode && this.player.walkGoal) {
+    } else if (!this.orbit.overviewMode && !this.orbit.charFocus && this.player.walkGoal) {
       const dx = this.player.walkGoal.x - this.peternak.position.x;
       const dz = this.player.walkGoal.z - this.peternak.position.z;
       const dist = Math.hypot(dx, dz);
       if (dist > 0.4) {
-        const spd = dist < 1.8 ? this.player.speed * (dist / 1.8) : this.player.speed;
+        const spd = dist < 1.8 ? activeSpeed * (dist / 1.8) : activeSpeed;
         wantVx = (dx / dist) * Math.max(1.2, spd);
         wantVz = (dz / dist) * Math.max(1.2, spd);
       } else {
@@ -764,24 +974,46 @@ export class FarmScene {
       }
     }
 
-    // Smooth exponential velocity damping (silky acceleration & braking)
+    // Smooth exponential velocity damping
     this.player.velX = damp(this.player.velX, wantVx, 8.5, dt);
     this.player.velZ = damp(this.player.velZ, wantVz, 8.5, dt);
     this.peternak.position.x += this.player.velX * dt;
     this.peternak.position.z += this.player.velZ * dt;
     this._resolveObstacles(this.peternak.position);
 
+    // Real jump physics with gravity & landing squash feedback
+    this.player.justLanded = false;
+    if (this.player.airborne) {
+      this.player.jumpVel -= 18.0 * dt;
+      this.player.jumpY += this.player.jumpVel * dt;
+      if (this.player.jumpY <= 0) {
+        this.player.jumpY = 0;
+        this.player.jumpVel = 0;
+        this.player.airborne = false;
+        this.player.justLanded = true;
+      }
+    }
+
     const curSpeed = Math.hypot(this.player.velX, this.player.velZ);
-    if (curSpeed > 0.25) {
+    if (curSpeed > 0.25 && !this.orbit.charFocus) {
       const targetAngle = Math.atan2(this.player.velX, this.player.velZ);
       this.peternak.rotation.y = dampAngle(this.peternak.rotation.y, targetAngle, 10.5, dt);
     }
 
-    if (this.player.actionTimer > 0) this.player.actionTimer -= dt;
-    updatePeternakAnimation(
+    if (this.player.actionTimer > 0) {
+      this.player.actionTimer -= dt;
+      if (this.player.actionTimer <= 0) this.player.actionName = 'none';
+    }
+    updateCharacterAnimation(
       this.peternak,
-      Math.min(1, curSpeed / this.player.speed),
-      this.player.actionTimer > 0,
+      {
+        speedRatio: Math.min(1, curSpeed / Math.max(0.1, activeSpeed)),
+        running: this.player.running && curSpeed > 1.0,
+        airborne: this.player.airborne,
+        jumpY: this.player.jumpY,
+        action: this.player.actionName,
+        justLanded: this.player.justLanded
+      },
       dt,
       this.elapsed
     );
@@ -790,21 +1022,25 @@ export class FarmScene {
     const o = this.orbit;
     o.theta = damp(o.theta, o.goalTheta, 8.5, dt);
     o.radius = damp(o.radius, o.goalRadius, 7.5, dt);
-    const dynamicPhi = o.goalRadius < 11.5 ? Math.min(o.goalPhi, 0.86) : o.goalPhi;
+    const dynamicPhi = o.charFocus
+      ? o.goalPhi
+      : o.goalRadius < 11.5
+        ? Math.min(o.goalPhi, 0.86)
+        : o.goalPhi;
     o.phi = damp(o.phi, dynamicPhi, 7.5, dt);
 
-    const focusX = o.overviewMode ? 0.5 : this.peternak.position.x + this.player.velX * 0.26;
-    const focusZ = o.overviewMode ? 0.0 : this.peternak.position.z + this.player.velZ * 0.26;
-    o.target.x = damp(o.target.x, focusX, o.overviewMode ? 3.5 : 6.5, dt);
-    o.target.y = damp(o.target.y, o.overviewMode ? 1.1 : 1.25, 6.0, dt);
-    o.target.z = damp(o.target.z, focusZ, o.overviewMode ? 3.5 : 6.5, dt);
+    const focusX = o.overviewMode ? 0.5 : this.peternak.position.x + (o.charFocus ? 0 : this.player.velX * 0.24);
+    const focusZ = o.overviewMode ? 0.0 : this.peternak.position.z + (o.charFocus ? 0 : this.player.velZ * 0.24);
+    const focusY = o.overviewMode ? 1.1 : o.charFocus ? 1.25 : 1.2 + this.player.jumpY * 0.25;
+    o.target.x = damp(o.target.x, focusX, o.overviewMode ? 3.5 : 6.8, dt);
+    o.target.y = damp(o.target.y, focusY, 6.5, dt);
+    o.target.z = damp(o.target.z, focusZ, o.overviewMode ? 3.5 : 6.8, dt);
     this._updateCameraImmediate();
 
     // Gently move directional sunlight shadow box with Peternak
     this.sun.position.set(this.peternak.position.x + 16, 26, this.peternak.position.z + 14);
     this.sun.target.position.set(this.peternak.position.x, 0, this.peternak.position.z);
 
-    // Keep sky clouds loosely anchored around the player horizon
     if (this.cloudGroup) {
       this.cloudGroup.position.x = this.peternak.position.x * 0.65;
       this.cloudGroup.position.z = this.peternak.position.z * 0.65;
@@ -813,6 +1049,42 @@ export class FarmScene {
       c.position.x += c.userData.speed * dt;
       if (c.position.x > 34) c.position.x = -34;
     });
+
+    // Animated stream flow ripples
+    this.streamRipples.forEach((r) => {
+      r.position.z += r.userData.speed * dt;
+      if (r.position.z > 13.5) r.position.z = -12.5;
+    });
+
+    // Wind-swaying & player-reactive instanced grass blades
+    if (this.grassMesh && this.grassMesh.visible && this.grassData.length > 0) {
+      const px = this.peternak.position.x;
+      const pz = this.peternak.position.z;
+      for (let i = 0; i < this.grassData.length; i++) {
+        const g = this.grassData[i];
+        const windX = Math.sin(this.elapsed * 2.0 + g.phase) * 0.14;
+        const windZ = Math.cos(this.elapsed * 1.6 + g.phase) * 0.08;
+        const dx = g.x - px;
+        const dz = g.z - pz;
+        const dSq = dx * dx + dz * dz;
+        let pushX = 0;
+        let pushZ = 0;
+        if (dSq < 2.25 && dSq > 0.001) {
+          const d = Math.sqrt(dSq);
+          const f = (1 - d / 1.5) * 0.68;
+          pushX = (dx / d) * f;
+          pushZ = (dz / d) * f;
+        }
+        g.bendX = damp(g.bendX, windX + pushZ * 0.85, 8, dt);
+        g.bendZ = damp(g.bendZ, windZ - pushX * 0.85, 8, dt);
+        this.grassDummy.position.set(g.x, 0, g.z);
+        this.grassDummy.scale.set(1, g.scale, 1);
+        this.grassDummy.rotation.set(g.bendX, 0, g.bendZ);
+        this.grassDummy.updateMatrix();
+        this.grassMesh.setMatrixAt(i, this.grassDummy.matrix);
+      }
+      this.grassMesh.instanceMatrix.needsUpdate = true;
+    }
 
     if (this.waterMesh) {
       this.waterMesh.position.y = 0.095 + Math.sin(this.elapsed * 2.1) * 0.015;

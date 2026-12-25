@@ -462,7 +462,12 @@ export class WorldChunkManager {
     chunk.revealT = 0;
   }
 
+  setSightDistance(dist) {
+    this.sightDist = dist;
+  }
+
   update(playerPos, camera, dt) {
+    const sightMax = this.sightDist || 44;
     this.projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreenMatrix);
 
@@ -472,13 +477,13 @@ export class WorldChunkManager {
       const dist = Math.hypot(chunk.center.x - playerPos.x, chunk.center.z - playerPos.z);
 
       // Unload very distant chunks to stay lightweight on Android WebView
-      if (dist > 64 && chunk.built && !(chunk.cx === 0 && chunk.cz === 0)) {
+      if (dist > sightMax + 20 && chunk.built && !(chunk.cx === 0 && chunk.cz === 0)) {
         this._disposeChunk(chunk);
         continue;
       }
 
       const inComfort = dist <= 22;
-      const inSight = dist <= 44 && this.frustum.intersectsBox(chunk.bounds);
+      const inSight = dist <= sightMax && this.frustum.intersectsBox(chunk.bounds);
       const shouldShow = inComfort || inSight || (chunk.cx === 0 && chunk.cz === 0);
 
       if (shouldShow && !chunk.built && builtThisFrame < 1) {

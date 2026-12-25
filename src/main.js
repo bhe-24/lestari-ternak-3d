@@ -1,5 +1,6 @@
 import './styles.css';
 import { FarmScene } from './scene/FarmScene.js';
+import { CHARACTER_OPTIONS } from './scene/CharacterModel.js';
 import { WORLD_STATIONS } from './scene/WorldChunks.js';
 import { GameEngine } from './game/GameEngine.js';
 import { audio } from './game/AudioManager.js';
@@ -182,6 +183,140 @@ function openGuideModal() {
   });
 }
 
+let isRunning = false;
+
+function openCharacterCustomizer() {
+  selectedAnimalId = null;
+  lastSheetSig = '';
+  sheetLayer.innerHTML = '';
+  proximityLayer.innerHTML = '';
+  farmScene.selectAnimal(null);
+  farmScene.setCharacterFocus(true);
+  farmScene.playCharacterAction('greeting', 1.2);
+  engine.setModalOpen(true);
+
+  const renderCharSheet = () => {
+    const c = engine.state.character;
+    const pills = (field, list) =>
+      `<div class="opt-row">${list.map((it) => `<button type="button" class="choice-pill ${c[field] === it.id ? 'active' : ''}" data-cfield="${field}" data-cval="${it.id}">${esc(it.label)}</button>`).join('')}</div>`;
+    const swatches = (field, list) =>
+      `<div class="opt-row">${list.map((it) => `<button type="button" class="swatch-btn ${c[field] === it.id ? 'active' : ''}" style="background:${it.id};" title="${esc(it.label)}" aria-label="${esc(it.label)}" data-cfield="${field}" data-cval="${it.id}"></button>`).join('')}</div>`;
+
+    sheetLayer.innerHTML = `
+      <aside class="char-sheet" aria-label="Kustomisasi Karakter Peternak">
+        <div class="sheet-header">
+          <div class="sheet-title">
+            <h2>🎨 Karakter Peternak</h2>
+            <p>Ubah penampilan — terlihat langsung di model 3D</p>
+          </div>
+          <button type="button" class="sheet-close" id="char-close-btn" aria-label="Tutup">&times;</button>
+        </div>
+        <div class="sheet-body">
+          <div class="opt-group"><label>Postur</label>${pills('bodyType', CHARACTER_OPTIONS.bodyType)}</div>
+          <div class="opt-group"><label>Warna Kulit</label>${swatches('skin', CHARACTER_OPTIONS.skin)}</div>
+          <div class="opt-group"><label>Model Rambut</label>${pills('hairStyle', CHARACTER_OPTIONS.hairStyle)}</div>
+          <div class="opt-group"><label>Warna Rambut</label>${swatches('hairColor', CHARACTER_OPTIONS.hairColor)}</div>
+          <div class="opt-group"><label>Bentuk Mata</label>${pills('eyeStyle', CHARACTER_OPTIONS.eyeStyle)}</div>
+          <div class="opt-group"><label>Pakaian</label>${pills('shirt', CHARACTER_OPTIONS.shirt)}</div>
+          <div class="opt-group"><label>Celana</label>${swatches('pants', CHARACTER_OPTIONS.pants)}</div>
+          <div class="opt-group"><label>Sepatu</label>${swatches('shoes', CHARACTER_OPTIONS.shoes)}</div>
+          <div class="opt-group"><label>Topi</label>${pills('hat', CHARACTER_OPTIONS.hat)}</div>
+          <div class="opt-group"><label>Aksesori</label>${pills('accessory', CHARACTER_OPTIONS.accessory)}</div>
+          <button type="button" class="btn btn-primary" id="char-done-btn" style="width:100%;margin-top:4px;">Simpan & Kembali</button>
+        </div>
+      </aside>
+    `;
+
+    const closeChar = () => {
+      sheetLayer.innerHTML = '';
+      farmScene.setCharacterFocus(false);
+      engine.setModalOpen(false);
+      renderProximityBar(true);
+    };
+    sheetLayer.querySelector('#char-close-btn').addEventListener('click', closeChar);
+    sheetLayer.querySelector('#char-done-btn').addEventListener('click', () => {
+      audio.play('correct');
+      showToast('Penampilan Peternak tersimpan!', 'good');
+      closeChar();
+    });
+    sheetLayer.querySelectorAll('[data-cfield]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const f = btn.getAttribute('data-cfield');
+        const v = btn.getAttribute('data-cval');
+        audio.play('click');
+        engine.updateCharacter({ [f]: v });
+        farmScene.updateCharacterAppearance(engine.state.character);
+        farmScene.playCharacterAction('greeting', 0.8);
+        renderCharSheet();
+      });
+    });
+  };
+
+  renderCharSheet();
+}
+
+function openSettingsModal() {
+  const s = engine.state.settings;
+  const body = modals._openShell(
+    'Pengaturan Grafis & Audio',
+    'Sesuaikan kualitas 3D agar mulus di smartphone Anda',
+    `
+      <div class="opt-group">
+        <label>Kualitas Grafis 3D</label>
+        <div class="opt-row">
+          <button type="button" class="choice-pill ${s.quality === 'low' ? 'active' : ''}" data-q="low">Low (Ringan)</button>
+          <button type="button" class="choice-pill ${s.quality === 'medium' ? 'active' : ''}" data-q="medium">Medium (Seimbang)</button>
+          <button type="button" class="choice-pill ${s.quality === 'high' ? 'active' : ''}" data-q="high">High (Detail)</button>
+        </div>
+      </div>
+      <div class="opt-group">
+        <label>Target Frame Rate</label>
+        <div class="opt-row">
+          <button type="button" class="choice-pill ${s.targetFps === 30 ? 'active' : ''}" data-fps="30">30 FPS (Hemat Baterai)</button>
+          <button type="button" class="choice-pill ${s.targetFps === 60 ? 'active' : ''}" data-fps="60">60 FPS (Sangat Mulus)</button>
+        </div>
+      </div>
+      <div class="opt-group">
+        <label>Audio</label>
+        <div class="opt-row">
+          <button type="button" class="choice-pill ${!audio.sfxMuted ? 'active' : ''}" id="set-sfx">Efek Suara: ${audio.sfxMuted ? 'Mati' : 'Aktif'}</button>
+          <button type="button" class="choice-pill ${!audio.voiceMuted ? 'active' : ''}" id="set-voice">Narasi ID: ${audio.voiceMuted ? 'Mati' : 'Aktif'}</button>
+        </div>
+      </div>
+    `
+  );
+
+  body.querySelectorAll('[data-q]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const q = b.getAttribute('data-q');
+      engine.updateSettings({ quality: q });
+      farmScene.applyQualitySettings(engine.state.settings);
+      audio.play('click');
+      openSettingsModal();
+    });
+  });
+  body.querySelectorAll('[data-fps]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const fps = Number(b.getAttribute('data-fps'));
+      engine.updateSettings({ targetFps: fps });
+      farmScene.applyQualitySettings(engine.state.settings);
+      audio.play('click');
+      openSettingsModal();
+    });
+  });
+  body.querySelector('#set-sfx').addEventListener('click', () => {
+    audio.sfxMuted = !audio.sfxMuted;
+    renderHUD(true);
+    openSettingsModal();
+  });
+  body.querySelector('#set-voice').addEventListener('click', () => {
+    audio.voiceMuted = !audio.voiceMuted;
+    if (audio.voiceMuted) audio.stopSpeaking();
+    renderHUD(true);
+    openSettingsModal();
+  });
+}
+
 function setupControlsLayer() {
   if (controlsBound) return;
   controlsBound = true;
@@ -193,16 +328,33 @@ function setupControlsLayer() {
       </div>
       <span class="joystick-hint">Geser untuk Jalan</span>
     </div>
+    <div class="action-cluster" aria-label="Aksi cepat Peternak">
+      <button type="button" class="act-btn" id="btn-run" title="Mode Lari">🏃 Lari</button>
+      <button type="button" class="act-btn" id="btn-jump" title="Lompat">⬆ Lompat</button>
+    </div>
     <div class="nav-dock">
       <button type="button" class="nav-btn" id="btn-open-mg">🎮 Mini-Game</button>
-      <button type="button" class="nav-btn light" id="btn-open-psych">🧠 Psikologi</button>
+      <button type="button" class="nav-btn light" id="btn-open-char">🎨 Karakter</button>
+      <button type="button" class="nav-btn light" id="btn-open-psych">🧠 Jurnal</button>
       <button type="button" class="nav-btn amber" id="btn-open-guide">🧭 Pandu</button>
     </div>
   `;
 
   controlsLayer.querySelector('#btn-open-mg').addEventListener('click', () => { audio.play('click'); modals.openMiniGameHub(); });
+  controlsLayer.querySelector('#btn-open-char').addEventListener('click', () => { audio.play('click'); openCharacterCustomizer(); });
   controlsLayer.querySelector('#btn-open-psych').addEventListener('click', () => { audio.play('click'); modals.openPsychJournal(); });
   controlsLayer.querySelector('#btn-open-guide').addEventListener('click', () => { audio.play('click'); openGuideModal(); });
+
+  const runBtn = controlsLayer.querySelector('#btn-run');
+  runBtn.addEventListener('click', () => {
+    isRunning = !isRunning;
+    farmScene.setRunning(isRunning);
+    runBtn.classList.toggle('active', isRunning);
+    audio.play('click');
+  });
+  controlsLayer.querySelector('#btn-jump').addEventListener('click', () => {
+    if (farmScene.jump()) audio.play('click');
+  });
 
   // Multi-touch-safe virtual analog joystick
   const pad = controlsLayer.querySelector('#joystick-pad');
@@ -475,6 +627,7 @@ function renderHUD(force = false) {
         <button type="button" class="btn-icon" id="btn-sfx" title="Efek Suara">${audio.sfxMuted ? '🔇' : '🔔'}</button>
         <button type="button" class="btn-icon" id="btn-voice" title="Narasi Bahasa Indonesia">${audio.voiceMuted ? '🔕' : '🗣️'}</button>
         <button type="button" class="btn-icon" id="btn-pause" title="Jeda Waktu">${engine.paused ? '▶' : '⏸'}</button>
+        <button type="button" class="btn-icon" id="btn-settings" title="Grafis & Audio">⚙️</button>
         <button type="button" class="btn-icon" id="btn-reset-cam" title="Reset Kamera">🎥</button>
       </div>
     </div>
@@ -486,6 +639,7 @@ function renderHUD(force = false) {
   hudLayer.querySelector('#btn-sfx').addEventListener('click', () => { audio.sfxMuted = !audio.sfxMuted; renderHUD(true); });
   hudLayer.querySelector('#btn-voice').addEventListener('click', () => { audio.voiceMuted = !audio.voiceMuted; if (audio.voiceMuted) audio.stopSpeaking(); renderHUD(true); });
   hudLayer.querySelector('#btn-pause').addEventListener('click', () => { engine.togglePause(); showToast(engine.paused ? 'Waktu dijeda.' : 'Waktu dilanjutkan.'); });
+  hudLayer.querySelector('#btn-settings').addEventListener('click', () => { audio.play('click'); openSettingsModal(); });
   hudLayer.querySelector('#btn-reset-cam').addEventListener('click', () => farmScene.resetCamera());
 
   const alertBtn = hudLayer.querySelector('#btn-alert-poison');
@@ -663,6 +817,8 @@ function renderCareSheet(force = false) {
 }
 
 // Boot
+farmScene.updateCharacterAppearance(engine.state.character);
+farmScene.applyQualitySettings(engine.state.settings);
 farmScene.syncAnimals(engine.state.animals);
 farmScene.start();
 engine.startLoop();

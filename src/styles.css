@@ -527,7 +527,7 @@ html, body {
   position: fixed;
   right: 12px;
   top: 66px;
-  bottom: 164px;
+  bottom: 212px;
   width: min(366px, calc(100% - 24px));
   background: rgba(251, 248, 240, 0.97);
   border: 1px solid var(--border);
@@ -886,7 +886,7 @@ html, body {
   .joystick-pad { width: 98px; height: 98px; }
   .joystick-knob { width: 42px; height: 42px; }
   .proximity-bar {
-    bottom: 164px;
+    bottom: 206px;
     left: 12px;
     right: 12px;
     transform: none;
@@ -902,8 +902,8 @@ html, body {
     left: 8px;
     width: auto;
     top: auto;
-    bottom: 164px;
-    max-height: 55vh;
+    bottom: 206px;
+    max-height: 52vh;
   }
   .toast-container {
     top: 112px;
@@ -918,4 +918,117 @@ html, body {
     font-size: 11px;
   }
   .zone-pill { display: none; }
+}
+
+/* Phase 1: Ergonomic Run/Jump cluster & live 3D Character Customizer */
+.action-cluster {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(212px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-end;
+  z-index: 16;
+}
+
+.act-btn {
+  min-width: 54px;
+  min-height: 46px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 2px solid rgba(251, 248, 240, 0.8);
+  background: rgba(30, 86, 49, 0.88);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 6px 16px rgba(15, 32, 20, 0.24);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: transform 0.1s ease, background 0.15s ease;
+}
+
+.act-btn:active { transform: scale(0.92); }
+.act-btn.active { background: var(--amber); border-color: #fff; }
+
+.char-sheet {
+  position: fixed;
+  right: 12px;
+  top: 66px;
+  bottom: 16px;
+  width: min(350px, calc(100% - 24px));
+  background: rgba(251, 248, 240, 0.96);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 42;
+  backdrop-filter: blur(10px);
+}
+
+.opt-group { display: flex; flex-direction: column; gap: 5px; }
+.opt-group > label { font-size: 11px; font-weight: 800; color: var(--emerald-dark); text-transform: uppercase; letter-spacing: 0.04em; }
+.opt-row { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.choice-pill {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: #fff;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.choice-pill.active {
+  background: var(--emerald);
+  border-color: var(--emerald);
+  color: #fff;
+}
+
+.swatch-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+  padding: 0;
+}
+.swatch-btn.active {
+  border: 3px solid var(--emerald);
+  box-shadow: 0 0 0 2px #fff inset;
+  transform: scale(1.08);
+}
+
+@media (max-width: 720px) {
+  .action-cluster {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    bottom: 18px;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+  }
+  .act-btn {
+    min-width: 44px;
+    min-height: 38px;
+    padding: 0 9px;
+    font-size: 11px;
+  }
+  .char-sheet {
+    top: auto;
+    bottom: 10px;
+    left: 10px;
+    right: 10px;
+    width: auto;
+    max-height: 48vh;
+  }
 }

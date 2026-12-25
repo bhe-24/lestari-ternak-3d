@@ -5,6 +5,7 @@ import {
   ITEM_MAP,
   SPECIES_INFO
 } from '../data/content.js';
+import { DEFAULT_CHARACTER } from '../scene/CharacterModel.js';
 import { audio } from './AudioManager.js';
 
 const STORAGE_KEY = 'lestari_ternak_3d_v1';
@@ -21,6 +22,11 @@ function makeInitialState() {
     coins: 95,
     day: 1,
     dayProgress: 0,
+    character: { ...DEFAULT_CHARACTER },
+    settings: {
+      quality: 'medium', // low | medium | high
+      targetFps: 60      // 30 | 60
+    },
     animals: INITIAL_ANIMALS.map((a) => ({
       ...a,
       health: 92,
@@ -97,6 +103,8 @@ export class GameEngine {
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.animals) || parsed.animals.length === 0) return null;
+      parsed.character = { ...DEFAULT_CHARACTER, ...(parsed.character || {}) };
+      parsed.settings = { quality: 'medium', targetFps: 60, ...(parsed.settings || {}) };
       return parsed;
     } catch {
       return null;
@@ -439,6 +447,18 @@ export class GameEngine {
     return { ok: true, message: `${tpl.name} kini bergabung di peternakanmu!` };
   }
 
+  updateCharacter(partial) {
+    this.state.character = { ...DEFAULT_CHARACTER, ...this.state.character, ...partial };
+    this.save();
+    this._emit();
+  }
+
+  updateSettings(partial) {
+    this.state.settings = { quality: 'medium', targetFps: 60, ...this.state.settings, ...partial };
+    this.save();
+    this._emit();
+  }
+
   replaceDeadAnimal(deadId) {
     const idx = this.state.animals.findIndex((a) => a.id === deadId);
     if (idx === -1) return;
@@ -447,10 +467,16 @@ export class GameEngine {
     if (this.state.coins >= replaceCost) {
       this.state.coins -= replaceCost;
     }
+    const baseName = old.name.replace(/(?:\s+(?:II|III|IV|V|VI|\d+))+$/i, '').trim();
+    const prevGen = old.generation || 1;
+    const nextGen = prevGen + 1;
+    const romans = ['', '', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+    const suffix = romans[nextGen] || `${nextGen}`;
     this.state.animals[idx] = {
       ...old,
       id: `${old.species}-${Date.now()}`,
-      name: `${old.name} II`,
+      name: `${baseName} ${suffix}`,
+      generation: nextGen,
       health: 90,
       hunger: 80,
       hydration: 80,
