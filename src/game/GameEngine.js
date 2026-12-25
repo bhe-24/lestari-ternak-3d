@@ -214,10 +214,10 @@ export class GameEngine {
       if (a.status === 'dead') return;
       changed = true;
 
-      // Gentle decay so player has time to read & listen calmly
-      a.hunger = clamp(a.hunger - 0.34 * dt);
-      a.hydration = clamp(a.hydration - 0.4 * dt);
-      a.calmness = clamp(a.calmness - 0.22 * dt);
+      // Gentle decay so Peternak can explore, read & listen calmly
+      a.hunger = clamp(a.hunger - 0.14 * dt);
+      a.hydration = clamp(a.hydration - 0.16 * dt);
+      a.calmness = clamp(a.calmness - 0.1 * dt);
 
       if (a.status === 'poisoned') {
         a.poisonTimer = Math.max(0, a.poisonTimer - dt);
@@ -503,9 +503,29 @@ export class GameEngine {
     this._emit();
   }
 
+  forageFreshFeed() {
+    const now = Date.now();
+    const until = this.state.forageCooldownUntil || 0;
+    if (now < until) {
+      const rem = Math.ceil((until - now) / 1000);
+      return { ok: false, message: `Tanaman hijauan sedang tumbuh kembali. Tunggu ${rem} detik lagi.` };
+    }
+    this.state.forageCooldownUntil = now + 30000;
+    this.state.inventory.rumput_gajah = (this.state.inventory.rumput_gajah || 0) + 1;
+    this.state.inventory.jagung_pipil = (this.state.inventory.jagung_pipil || 0) + 1;
+    this.state.missions.caredFirst = true;
+    this.addPsych({ ketelitian: 3, empati: 2 });
+    this.addXP(12);
+    this.logJournal('Memetik 1 Rumput Gajah Muda dan 1 Jagung Pipil Kering segar dari Perkebunan Hijauan!', 'good');
+    audio.play('feed');
+    this.save();
+    this._emit();
+    return { ok: true, message: 'Berhasil memetik +1 Rumput Gajah Muda & +1 Jagung Pipil Kering! (+12 XP)' };
+  }
+
   getActiveMission() {
     if (!this.state.missions.caredFirst) {
-      return 'Misi 1: Ketuk salah satu hewan (Ayam, Sapi, atau Kerbau) untuk memberi pakan aman atau mengelus.';
+      return 'Misi 1: Gerakkan Peternak mendekati Ayam, Sapi, atau Kerbau untuk merawat & memberi pakan aman.';
     }
     if (!this.state.missions.playedMiniGame) {
       return 'Misi 2: Buka tombol Mini-Game untuk mengasah literasi membaca, menyimak audio, dan psikologi.';

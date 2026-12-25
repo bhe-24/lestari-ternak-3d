@@ -408,6 +408,10 @@ export class ModalController {
       'Psikologi & Literasi Peternak',
       `${lvlInfo.badge} Level ${s.level}: ${lvlInfo.title} — ${lvlInfo.psychStage}`,
       `
+        <div class="care-tip">
+          <strong>Misi Saat Ini:</strong> ${esc(this.engine.getActiveMission())}
+        </div>
+
         <div class="metric-grid">
           ${psychRows.map(([label, val, col]) => `
             <div class="metric-box">
