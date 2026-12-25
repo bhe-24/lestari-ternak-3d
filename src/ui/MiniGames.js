@@ -8,7 +8,14 @@ import {
   CROPS,
   ADOPTABLE_ANIMALS,
   SPECIES_INFO,
-  TRAITS
+  TRAITS,
+  VOCAB_CATALOG,
+  LITERACY_LETTERS,
+  LETTER_MAP,
+  STORY_CHAPTERS,
+  STORY_MAP,
+  PROBLEM_SCENARIOS,
+  PROBLEM_MAP
 } from '../data/content.js';
 import { audio } from '../game/AudioManager.js';
 
@@ -70,11 +77,18 @@ export class ModalController {
 
   openMiniGameHub() {
     const poisoned = this.engine.state.animals.find((a) => a.status === 'poisoned');
+    const solvedCount = (this.engine.state.literacy.masalahSelesai || []).length;
     const body = this._openShell(
-      'Arena Mini-Game Seru',
-      'Asah ketelitian membaca, menyimak audio, dan psikologi Peternak Nusantara',
+      'Arena Literasi & Mini-Game',
+      'Asah ketelitian membaca, menyimak audio, dan pemecahan masalah Peternak Nusantara',
       `
         <div class="modal-grid">
+          <button type="button" class="mode-card" id="mg-problem">
+            <span class="mode-icon">🧩</span>
+            <strong>Kasus Lapangan (Adaptif)</strong>
+            <p>Baca petunjuk nyata di peternakan dan pilih solusi terbaik sesuai levelmu.</p>
+            <span class="item-stock">Tuntas: ${solvedCount}/${PROBLEM_SCENARIOS.length}</span>
+          </button>
           <button type="button" class="mode-card" id="mg-sort">
             <span class="mode-icon">📖</span>
             <strong>Pilah Pakan Cerdas</strong>
@@ -89,8 +103,8 @@ export class ModalController {
           </button>
           <button type="button" class="mode-card" id="mg-dilemma">
             <span class="mode-icon">💚</span>
-            <strong>Cerita & Dilema Psikologi</strong>
-            <p>Pahami perasaan Ayam, Sapi, dan Kerbau serta pelajari kosakata baru.</p>
+            <strong>Cerita & Dilema Desa</strong>
+            <p>Pahami kebutuhan Ayam, Sapi, dan Kerbau serta pelajari kosakata baru.</p>
             <span class="item-stock">Cerita Selesai: ${this.engine.state.literacy.ceritaSelesai}</span>
           </button>
           <button type="button" class="mode-card" id="mg-emergency" ${poisoned ? 'style="border-color:#c62828;background:#fff5f5;"' : ''}>
@@ -102,6 +116,7 @@ export class ModalController {
         </div>
       `
     );
+    body.querySelector('#mg-problem').addEventListener('click', () => this.openProblemSolving());
     body.querySelector('#mg-sort').addEventListener('click', () => this.openFeedSort());
     body.querySelector('#mg-radio').addEventListener('click', () => this.openListening());
     body.querySelector('#mg-dilemma').addEventListener('click', () => this.openDilemma());
@@ -319,7 +334,7 @@ export class ModalController {
           <div class="feedback-box ${isGood ? 'ok' : 'bad'}">
             <strong>${isGood ? 'Pilihan Penuh Kebijaksanaan!' : 'Bahan Refleksi Psikologi'}</strong><br/>
             ${esc(c.feedback)}<br/>
-            <em>+${c.xp} XP & dampak psikologi tercatat di Jurnal.</em>
+            <em>+${c.xp} XP • pengalaman dan kosakata tercatat di Jurnal Literasi.</em>
           </div>
           <button type="button" class="btn btn-primary" style="width:100%;margin-top:8px;" id="btn-next-d">Cerita Berikutnya →</button>
         `;
@@ -394,63 +409,104 @@ export class ModalController {
     });
   }
 
-  openPsychJournal() {
+  openPsychJournal(tab = 'progres') {
+    return this.openLiteracyJournal(tab || 'progres');
+  }
+
+  openLiteracyJournal(initialTab = 'progres') {
     this.engine.state.missions.checkedJournal = true;
+    this.engine.clearLiteracyNotification();
     this.engine.save();
+    if (this.callbacks.onSyncDots) this.callbacks.onSyncDots();
+
     const s = this.engine.state;
     const lvlInfo = this.engine.getLevelInfo();
-    const psychRows = [
-      ['Empati terhadap Ternak', s.psychology.empati, '#2b9348'],
-      ['Ketelitian Membaca Label', s.psychology.ketelitian, '#1e5631'],
-      ['Keputusan Kritis', s.psychology.keputusan, '#c97a16'],
-      ['Regulasi Emosi Saat Darurat', s.psychology.regulasiEmosi, '#2a7f9e']
-    ];
+    const validTab = ['progres', 'kosakata', 'surat', 'cerita'].includes(initialTab) ? initialTab : 'progres';
+    let vocabFilter = 'semua';
 
-    this._openShell(
-      'Psikologi & Literasi Peternak',
-      `${lvlInfo.badge} Level ${s.level}: ${lvlInfo.title} — ${lvlInfo.psychStage}`,
+    const body = this._openShell(
+      'Jurnal Literasi Peternak',
+      `${lvlInfo.badge} Level ${s.level}: ${lvlInfo.title} — ${lvlInfo.literacyStage || lvlInfo.psychStage}`,
       `
+        <div class="sheet-tabs tabs-4">
+          <button type="button" class="tab-btn ${validTab === 'progres' ? 'active' : ''}" id="lj-tab-progres">📊 Progres</button>
+          <button type="button" class="tab-btn ${validTab === 'kosakata' ? 'active' : ''}" id="lj-tab-kosakata">🔤 Kata</button>
+          <button type="button" class="tab-btn ${validTab === 'surat' ? 'active' : ''}" id="lj-tab-surat">✉️ Surat</button>
+          <button type="button" class="tab-btn ${validTab === 'cerita' ? 'active' : ''}" id="lj-tab-cerita">📜 Cerita</button>
+        </div>
+        <div id="lj-content" style="display:flex;flex-direction:column;gap:10px;margin-top:8px;"></div>
+      `
+    );
+
+    const renderProgres = () => {
+      const c = body.querySelector('#lj-content');
+      const lit = this.engine._ensureLiteracy();
+      const nextLvl = this.engine.getNextLevelInfo();
+      const prevReq = lvlInfo.xpRequired || 0;
+      const nextReq = nextLvl ? nextLvl.xpRequired : Math.max(prevReq + 100, s.xp);
+      const xpPct = nextLvl ? Math.max(0, Math.min(100, Math.round(((s.xp - prevReq) / Math.max(1, nextReq - prevReq)) * 100))) : 100;
+      const lettersClaimed = LITERACY_LETTERS.filter((l) => this.engine.getLetterStatus(l.id) === 'claimed').length;
+      const readyLetter = LITERACY_LETTERS.find((l) => this.engine.getLetterStatus(l.id) === 'completed');
+
+      c.innerHTML = `
         <div class="care-tip">
           <strong>Misi Saat Ini:</strong> ${esc(this.engine.getActiveMission())}
         </div>
 
-        <div class="metric-grid">
-          ${psychRows.map(([label, val, col]) => `
-            <div class="metric-box">
-              <div class="metric-head"><span>${esc(label)}</span><span>${val}/100</span></div>
-              <div class="metric-bar"><i style="width:${val}%;background:${col};"></i></div>
-            </div>
-          `).join('')}
+        <div class="metric-box">
+          <div class="metric-head">
+            <span>${lvlInfo.badge} Progres Menuju ${nextLvl ? `Lv.${nextLvl.level} (${esc(nextLvl.title)})` : 'Puncak Peternak'}</span>
+            <span>${s.xp}${nextLvl ? `/${nextLvl.xpRequired}` : ''} XP</span>
+          </div>
+          <div class="metric-bar"><i style="width:${xpPct}%;background:var(--emerald);"></i></div>
         </div>
 
-        <div class="care-tip">
-          <strong>Capaian Literasi Bahasa Indonesia:</strong><br/>
-          Skor Membaca Label: <b>${s.literacy.membacaSkor}</b> &nbsp;|&nbsp;
-          Skor Menyimak Audio: <b>${s.literacy.menyimakSkor}</b> &nbsp;|&nbsp;
-          Cerita Psikologi: <b>${s.literacy.ceritaSelesai}</b>
+        <div class="lit-stat-grid">
+          <div class="lit-stat-card">
+            <span class="lit-stat-icon">🔤</span>
+            <strong>${lit.kosakataDikuasai.length}/${VOCAB_CATALOG.length}+</strong>
+            <span>Kosakata</span>
+          </div>
+          <div class="lit-stat-card">
+            <span class="lit-stat-icon">✉️</span>
+            <strong>${lettersClaimed}/${LITERACY_LETTERS.length}</strong>
+            <span>Surat &amp; Tugas</span>
+          </div>
+          <div class="lit-stat-card">
+            <span class="lit-stat-icon">📜</span>
+            <strong>${lit.ceritaTerbuka.length}/${STORY_CHAPTERS.length}</strong>
+            <span>Cerita Desa</span>
+          </div>
+          <div class="lit-stat-card">
+            <span class="lit-stat-icon">🧩</span>
+            <strong>${lit.masalahSelesai.length}/${PROBLEM_SCENARIOS.length}</strong>
+            <span>Kasus Lapangan</span>
+          </div>
+        </div>
+
+        <div class="chip-wrap">
+          <span class="stock-pill">📖 Baca Label: ${lit.membacaSkor || 0}</span>
+          <span class="stock-pill">🎧 Simak Radio: ${lit.menyimakSkor || 0}</span>
+          <span class="stock-pill">💬 Dialog Kontekstual: ${lit.dialogKontekstual || 0}</span>
+        </div>
+
+        <div class="inv-actions">
+          <button type="button" class="btn btn-primary" id="lj-open-problem">🧩 Buka Kasus Lapangan</button>
+          ${readyLetter ? `<button type="button" class="btn btn-amber" id="lj-jump-letter">✨ Klaim Surat</button>` : ''}
         </div>
 
         <div>
-          <strong style="display:block;font-size:13px;margin-bottom:6px;">5 Tingkatan Psikologi Peternak</strong>
+          <strong style="display:block;font-size:13px;margin-bottom:6px;">5 Tahap Kemahiran Literasi Peternak</strong>
           <div style="display:flex;flex-direction:column;gap:6px;">
             ${LEVELS.map((l) => `
               <div class="stage-row ${s.level >= l.level ? 'unlocked' : ''} ${s.level === l.level ? 'current' : ''}">
                 <span style="font-size:20px;">${l.badge}</span>
                 <div>
-                  <strong style="font-size:13px;">Lv.${l.level} ${esc(l.title)} — ${esc(l.psychStage)}</strong>
+                  <strong style="font-size:13px;">Lv.${l.level} ${esc(l.title)} — ${esc(l.literacyStage || l.psychStage)}</strong>
                   <div style="font-size:12px;color:var(--ink-muted);">${esc(l.description)}</div>
                 </div>
               </div>
             `).join('')}
-          </div>
-        </div>
-
-        <div>
-          <strong style="display:block;font-size:13px;margin-bottom:6px;">Kosakata Baru Dikuasai (${s.literacy.kosakataDikuasai.length})</strong>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;">
-            ${s.literacy.kosakataDikuasai.length === 0
-              ? '<span style="font-size:12px;color:var(--ink-muted);">Belum ada kosakata tercatat. Mainkan Mini-Game untuk mengumpulkannya!</span>'
-              : s.literacy.kosakataDikuasai.map((v) => `<span class="vocab-chip"><b>${esc(v.word)}</b>: ${esc(v.meaning)}</span>`).join('')}
           </div>
         </div>
 
@@ -460,8 +516,397 @@ export class ModalController {
             ${s.journal.slice(0, 12).map((j) => `<div class="journal-item ${j.type}"><b>Hari ${j.day}:</b> ${esc(j.text)}</div>`).join('')}
           </div>
         </div>
+      `;
+
+      c.querySelector('#lj-open-problem')?.addEventListener('click', () => {
+        audio.play('click');
+        this.openProblemSolving();
+      });
+      c.querySelector('#lj-jump-letter')?.addEventListener('click', () => {
+        audio.play('click');
+        setTab('surat');
+      });
+    };
+
+    const renderKosakata = () => {
+      const c = body.querySelector('#lj-content');
+      const lit = this.engine._ensureLiteracy();
+      const filters = [
+        { key: 'semua', label: 'Semua' },
+        { key: 'hewan', label: '🐄 Hewan' },
+        { key: 'tanaman', label: '🌾 Tanaman' },
+        { key: 'wilayah', label: '🗺️ Wilayah' },
+        { key: 'perawatan', label: '📋 Perawatan' }
+      ];
+      const list = lit.kosakataDikuasai.filter((v) => vocabFilter === 'semua' || (v.category || 'perawatan') === vocabFilter);
+
+      c.innerHTML = `
+        <div class="care-tip">
+          Temukan objek, hewan, tanaman, dan wilayah di dunia 3D untuk membuka kosakata baru lengkap dengan artinya! (<strong>${lit.kosakataDikuasai.length}</strong> kata tersimpan)
+        </div>
+        <div class="filter-row">
+          ${filters.map((f) => `<button type="button" class="filter-chip ${vocabFilter === f.key ? 'active' : ''}" data-vf="${f.key}">${f.label}</button>`).join('')}
+        </div>
+        ${list.length === 0 ? `
+          <div class="item-label">Belum ada kosakata di kategori ini. Dekati hewan ternak, tanam benih, atau baca surat warga untuk menambah koleksi katamu!</div>
+        ` : list.map((v, i) => `
+          <div class="vocab-card">
+            <div class="inv-row-top">
+              <strong>${esc(v.icon || '📖')} ${esc(v.word)}</strong>
+              <button type="button" class="btn btn-soft" style="min-height:30px;padding:0 9px;font-size:12px;" data-speak-vocab="${i}" title="Bacakan kata">🔊</button>
+            </div>
+            <div class="item-label"><strong>Arti:</strong> ${esc(v.meaning)}</div>
+            ${v.context ? `<div class="vocab-context">"${esc(v.context)}"</div>` : ''}
+          </div>
+        `).join('')}
+      `;
+
+      c.querySelectorAll('[data-vf]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          vocabFilter = btn.getAttribute('data-vf');
+          audio.play('click');
+          renderKosakata();
+        });
+      });
+      c.querySelectorAll('[data-speak-vocab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = list[Number(btn.getAttribute('data-speak-vocab'))];
+          if (item) audio.speakIndonesian(`${item.word}. Artinya: ${item.meaning}. ${item.context || ''}`);
+        });
+      });
+    };
+
+    const renderSurat = () => {
+      const c = body.querySelector('#lj-content');
+      c.innerHTML = `
+        <div class="care-tip">
+          Baca surat warga, papan pengumuman, dan petunjuk perawatan untuk menjalankan aktivitas nyata di dunia 3D.
+        </div>
+        ${LITERACY_LETTERS.map((l) => {
+          const unlocked = this.engine.isLetterUnlocked(l.id);
+          const st = this.engine.getLetterStatus(l.id);
+          const badge = !unlocked
+            ? `🔒 Lv.${l.unlockLevel}`
+            : st === 'claimed'
+              ? 'Selesai ✓'
+              : st === 'completed'
+                ? 'Siap Klaim ✨'
+                : st === 'active'
+                  ? 'Aktif'
+                  : 'Baru';
+          const badgeCls = st === 'completed' ? 'ready' : st === 'claimed' ? 'done' : st === 'unread' && unlocked ? 'new' : '';
+          return `
+            <div class="letter-card">
+              <div class="inv-row-top">
+                <strong>${l.icon} ${esc(l.title)}</strong>
+                <span class="status-pill ${badgeCls}">${esc(badge)}</span>
+              </div>
+              <div class="item-label"><strong>${esc(l.kindLabel)}</strong> • dari ${esc(l.sender)}<br/>${esc(l.taskText)}</div>
+              <div class="inv-actions">
+                <button type="button" class="btn btn-primary" data-read-letter="${l.id}" ${unlocked ? '' : 'disabled'}>📖 Baca</button>
+                ${unlocked && st === 'completed' ? `<button type="button" class="btn btn-amber" data-claim-letter="${l.id}">✨ Klaim (+${l.rewardCoins})</button>` : ''}
+                ${unlocked && l.guideTarget && st !== 'claimed' ? `<button type="button" class="btn btn-soft" data-guide-letter="${l.id}">🚶 Pandu</button>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      `;
+
+      c.querySelectorAll('[data-read-letter]').forEach((b) => {
+        b.addEventListener('click', () => {
+          audio.play('click');
+          this.openLetterReader(b.getAttribute('data-read-letter'), true);
+        });
+      });
+      c.querySelectorAll('[data-claim-letter]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const res = this.engine.claimLetterReward(b.getAttribute('data-claim-letter'));
+          if (this.callbacks.onToast) this.callbacks.onToast(res.message, res.ok ? 'good' : 'danger');
+          if (this.callbacks.onSyncDots) this.callbacks.onSyncDots();
+          renderSurat();
+        });
+      });
+      c.querySelectorAll('[data-guide-letter]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const l = LETTER_MAP[b.getAttribute('data-guide-letter')];
+          if (l?.guideTarget && this.callbacks.onGuideTo) {
+            this.callbacks.onGuideTo(l.guideTarget);
+          }
+        });
+      });
+    };
+
+    const renderCerita = () => {
+      const c = body.querySelector('#lj-content');
+      const lit = this.engine._ensureLiteracy();
+      c.innerHTML = `
+        <div class="care-tip">
+          Temukan prasasti cerita bercahaya emas saat menjelajahi wilayah &amp; puncak bukit 3D! (<strong>${lit.ceritaTerbuka.length}/${STORY_CHAPTERS.length}</strong> bab terbuka)
+        </div>
+        ${STORY_CHAPTERS.map((ch) => {
+          const found = this.engine.isStoryDiscovered(ch.id);
+          const regUnlocked = this.engine.isRegionUnlocked(ch.regionId);
+          return `
+            <div class="story-card ${found ? 'found' : ''}">
+              <div class="inv-row-top">
+                <strong>${found ? ch.icon : '🔒'} Bab ${ch.chapter}: ${found ? esc(ch.title) : 'Belum Ditemukan'}</strong>
+                <span class="status-pill ${found ? 'done' : ''}">${esc(ch.regionName)}</span>
+              </div>
+              <div class="item-label">${found ? esc(ch.excerpt) : `Petunjuk lokasi: ${esc(ch.locationHint)}`}</div>
+              <div class="inv-actions">
+                ${found
+                  ? `<button type="button" class="btn btn-primary" data-read-story="${ch.id}">📖 Baca Ulang</button>`
+                  : regUnlocked
+                    ? `<button type="button" class="btn btn-soft" data-guide-story="${ch.id}">🚶 Pandu ke Lokasi</button>`
+                    : `<button type="button" class="btn btn-soft" disabled>Buka Wilayah ${esc(ch.regionName)}</button>`}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      `;
+
+      c.querySelectorAll('[data-read-story]').forEach((b) => {
+        b.addEventListener('click', () => {
+          audio.play('click');
+          this.openStoryReader(b.getAttribute('data-read-story'), true);
+        });
+      });
+      c.querySelectorAll('[data-guide-story]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const id = b.getAttribute('data-guide-story');
+          const ch = STORY_MAP[id];
+          if (ch && this.callbacks.onGuideTo) {
+            this.callbacks.onGuideTo({ type: 'story', id, label: `Bab ${ch.chapter}` });
+          }
+        });
+      });
+    };
+
+    const tabBtns = {
+      progres: body.querySelector('#lj-tab-progres'),
+      kosakata: body.querySelector('#lj-tab-kosakata'),
+      surat: body.querySelector('#lj-tab-surat'),
+      cerita: body.querySelector('#lj-tab-cerita')
+    };
+    const setTab = (k) => {
+      Object.entries(tabBtns).forEach(([key, el]) => el.classList.toggle('active', key === k));
+      if (k === 'progres') renderProgres();
+      else if (k === 'kosakata') renderKosakata();
+      else if (k === 'surat') renderSurat();
+      else renderCerita();
+    };
+    tabBtns.progres.addEventListener('click', () => setTab('progres'));
+    tabBtns.kosakata.addEventListener('click', () => setTab('kosakata'));
+    tabBtns.surat.addEventListener('click', () => setTab('surat'));
+    tabBtns.cerita.addEventListener('click', () => setTab('cerita'));
+    setTab(validTab);
+  }
+
+  openLetterReader(letterId, fromJournal = false) {
+    const res = this.engine.readLetter(letterId);
+    if (!res.ok) {
+      if (this.callbacks.onToast) this.callbacks.onToast(res.message, 'danger');
+      return;
+    }
+    if (this.callbacks.onSyncDots) this.callbacks.onSyncDots();
+    const { letter, status } = res;
+    const statusText = status === 'claimed'
+      ? 'Selesai & Hadiah Telah Diklaim ✓'
+      : status === 'completed'
+        ? 'Tugas Selesai! Siap klaim hadiah ✨'
+        : 'Aktif — Jalankan aktivitas ini di dunia 3D';
+
+    const body = this._openShell(
+      `${letter.icon} ${letter.title}`,
+      `${letter.kindLabel} • dari ${letter.sender}`,
+      `
+        <div class="label-paper" id="letter-body">${letter.bodyHtml}</div>
+        <div id="letter-vocab-tip" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <span style="font-size:12px;color:var(--ink-muted);">Ketuk kata disorot kuning untuk menyimpan arti kosakata!</span>
+        </div>
+        <div class="clue-box">
+          <strong>Aktivitas di Dunia 3D:</strong><br/>
+          ${esc(letter.taskText)}<br/>
+          <span class="status-pill ${status === 'completed' ? 'ready' : status === 'claimed' ? 'done' : ''}" style="margin-top:6px;">${esc(statusText)}</span>
+        </div>
+        <div class="item-label">Hadiah: <strong>+${letter.rewardCoins} Koin</strong> • +${letter.rewardXp} XP</div>
+        <div class="inv-actions">
+          ${status === 'completed' ? `<button type="button" class="btn btn-amber" id="btn-letter-claim">✨ Klaim Hadiah</button>` : ''}
+          ${letter.guideTarget && status !== 'claimed' ? `<button type="button" class="btn btn-primary" id="btn-letter-guide">🚶 Pandu ke ${esc(letter.guideTarget.label || 'Lokasi')}</button>` : ''}
+        </div>
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-soft" id="btn-letter-back">${fromJournal ? '← Kembali ke Jurnal' : 'Tutup'}</button>
+          <button type="button" class="btn btn-soft" id="btn-letter-tts">🔊 Bacakan</button>
+        </div>
       `
     );
+
+    body.querySelectorAll('mark[data-vocab]').forEach((mk) => {
+      mk.addEventListener('click', () => {
+        const w = mk.getAttribute('data-vocab');
+        const v = letter.vocab;
+        if (v) {
+          this.engine.learnVocab(v.word, v.meaning, v.context || '', 'perawatan', letter.icon);
+          this.engine.save();
+          body.querySelector('#letter-vocab-tip').innerHTML = `<span class="vocab-chip"><b>${esc(v.word || w)}</b>: ${esc(v.meaning)}</span>`;
+        }
+        audio.play('click');
+      });
+    });
+    body.querySelector('#btn-letter-tts')?.addEventListener('click', () => {
+      audio.speakIndonesian(`${letter.title}. ${body.querySelector('#letter-body').textContent}`);
+    });
+    body.querySelector('#btn-letter-claim')?.addEventListener('click', () => {
+      const cr = this.engine.claimLetterReward(letter.id);
+      if (this.callbacks.onToast) this.callbacks.onToast(cr.message, cr.ok ? 'good' : 'danger');
+      if (this.callbacks.onSyncDots) this.callbacks.onSyncDots();
+      this.openLetterReader(letter.id, fromJournal);
+    });
+    body.querySelector('#btn-letter-guide')?.addEventListener('click', () => {
+      if (this.callbacks.onGuideTo) this.callbacks.onGuideTo(letter.guideTarget);
+    });
+    body.querySelector('#btn-letter-back')?.addEventListener('click', () => {
+      audio.stopSpeaking();
+      if (fromJournal) this.openLiteracyJournal('surat');
+      else this.close();
+    });
+  }
+
+  openStoryReader(storyId, fromJournal = false) {
+    const res = this.engine.discoverStory(storyId);
+    if (!res.ok || !res.story) return;
+    if (this.callbacks.onSyncScene) this.callbacks.onSyncScene();
+    if (this.callbacks.onSyncDots) this.callbacks.onSyncDots();
+    const { story, isNew } = res;
+
+    const body = this._openShell(
+      `${story.icon} Bab ${story.chapter}: ${story.title}`,
+      `${story.regionName} • ${story.locationHint}`,
+      `
+        ${isNew ? `<div class="feedback-box ok"><strong>✨ Bab Cerita Baru Ditemukan!</strong><br/>+${story.rewardXp} XP • +${story.rewardCoins} Koin • Kosakata "<b>${esc(story.vocab?.word || '')}</b>" tersimpan di Jurnal.</div>` : ''}
+        <div class="label-paper" id="story-body">${story.bodyHtml}</div>
+        <div id="story-vocab-tip" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          ${story.vocab ? `<span class="vocab-chip"><b>${esc(story.vocab.word)}</b>: ${esc(story.vocab.meaning)}</span>` : ''}
+        </div>
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary" id="btn-story-journal">📖 ${fromJournal ? 'Kembali ke Jurnal' : 'Simpan & Lihat Jurnal'}</button>
+          <button type="button" class="btn btn-soft" id="btn-story-tts">🔊 Bacakan Cerita</button>
+        </div>
+      `,
+      'amber'
+    );
+
+    body.querySelectorAll('mark[data-vocab]').forEach((mk) => {
+      mk.addEventListener('click', () => {
+        if (story.vocab) {
+          this.engine.learnVocab(story.vocab.word, story.vocab.meaning, story.vocab.context || '', 'wilayah', story.icon);
+          this.engine.save();
+          body.querySelector('#story-vocab-tip').innerHTML = `<span class="vocab-chip"><b>${esc(story.vocab.word)}</b>: ${esc(story.vocab.meaning)}</span>`;
+        }
+        audio.play('click');
+      });
+    });
+    body.querySelector('#btn-story-tts')?.addEventListener('click', () => {
+      audio.speakIndonesian(`Bab ${story.chapter}, ${story.title}. ${body.querySelector('#story-body').textContent}`);
+    });
+    body.querySelector('#btn-story-journal')?.addEventListener('click', () => {
+      audio.stopSpeaking();
+      this.openLiteracyJournal('cerita');
+    });
+  }
+
+  openProblemSolving(scenarioId = null) {
+    const unlocked = this.engine.getUnlockedProblems();
+    const sc = scenarioId ? PROBLEM_MAP[scenarioId] : this.engine.getNextAdaptiveProblem();
+    if (!sc) return;
+    const solved = this.engine.isProblemSolved(sc.id);
+
+    const body = this._openShell(
+      `${sc.icon} Kasus Lapangan`,
+      `Adaptif untuk Level ${this.engine.state.level} • ${sc.tierLabel}`,
+      `
+        <div class="filter-row">
+          ${unlocked.map((p) => `
+            <button type="button" class="filter-chip ${p.id === sc.id ? 'active' : ''}" data-pick-prob="${p.id}">
+              ${this.engine.isProblemSolved(p.id) ? '✓ ' : ''}${p.icon} Lv.${p.minLevel}
+            </button>
+          `).join('')}
+        </div>
+        <div class="clue-box">
+          <div class="inv-row-top" style="margin-bottom:4px;">
+            <strong>${esc(sc.title)}</strong>
+            <span class="tier-pill">${esc(sc.tierLabel)}${solved ? ' • ✓' : ''}</span>
+          </div>
+          <div style="font-size:12.5px;margin-bottom:6px;">${esc(sc.context)}</div>
+          <ul class="clue-list">
+            ${sc.clues.map((cl) => `<li>${cl}</li>`).join('')}
+          </ul>
+        </div>
+        <div id="prob-vocab-tip" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <span style="font-size:12px;color:var(--ink-muted);">Ketuk kata disorot kuning pada petunjuk untuk melihat artinya!</span>
+        </div>
+        <strong style="font-size:13.5px;color:var(--emerald-dark);">${esc(sc.question)}</strong>
+        <div class="option-list" id="prob-choices">
+          ${sc.choices.map((ch, i) => `<button type="button" class="option-btn" data-prob-opt="${i}">${esc(ch.text)}</button>`).join('')}
+        </div>
+        <div id="prob-feedback"></div>
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-soft" id="btn-prob-hub">← Kembali ke Hub</button>
+          <button type="button" class="btn btn-soft" id="btn-prob-tts">🔊 Bacakan Laporan</button>
+        </div>
+      `
+    );
+
+    body.querySelectorAll('[data-pick-prob]').forEach((b) => {
+      b.addEventListener('click', () => {
+        audio.stopSpeaking();
+        this.openProblemSolving(b.getAttribute('data-pick-prob'));
+      });
+    });
+    body.querySelectorAll('mark[data-vocab]').forEach((mk) => {
+      mk.addEventListener('click', () => {
+        if (sc.vocab) {
+          this.engine.learnVocab(sc.vocab.word, sc.vocab.meaning, sc.vocab.context || '', 'perawatan', sc.icon);
+          this.engine.save();
+          body.querySelector('#prob-vocab-tip').innerHTML = `<span class="vocab-chip"><b>${esc(sc.vocab.word)}</b>: ${esc(sc.vocab.meaning)}</span>`;
+        }
+        audio.play('click');
+      });
+    });
+    body.querySelector('#btn-prob-tts')?.addEventListener('click', () => {
+      const clueText = body.querySelector('.clue-box').textContent;
+      audio.speakIndonesian(`${clueText} ${sc.question}`);
+    });
+    body.querySelector('#btn-prob-hub')?.addEventListener('click', () => {
+      audio.stopSpeaking();
+      this.openMiniGameHub();
+    });
+
+    body.querySelectorAll('[data-prob-opt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = this.engine.solveProblemScenario(sc.id, Number(btn.getAttribute('data-prob-opt')));
+        if (!res.ok) return;
+        body.querySelectorAll('[data-prob-opt]').forEach((b) => (b.disabled = true));
+        if (this.callbacks.onSyncDots) this.callbacks.onSyncDots();
+        const nextProb = this.engine.getNextAdaptiveProblem();
+        const hasNext = nextProb && nextProb.id !== sc.id;
+        body.querySelector('#prob-feedback').innerHTML = `
+          <div class="feedback-box ${res.isBest ? 'ok' : 'bad'}">
+            <strong>${res.isBest ? 'Keputusan Tepat, Peternak!' : 'Mari Tinjau Petunjuknya Lagi'}</strong><br/>
+            ${esc(res.feedback)}<br/>
+            ${res.vocab ? `<span class="vocab-chip" style="margin-top:6px;"><b>${esc(res.vocab.word)}</b>: ${esc(res.vocab.meaning)}</span><br/>` : ''}
+            <em>+${res.xpGain} XP • +${res.coinGain} Koin${res.isBest && !res.alreadySolved ? ' • Tercatat di Jurnal Literasi!' : ''}</em>
+          </div>
+          <div class="inv-actions" style="margin-top:8px;">
+            ${hasNext ? `<button type="button" class="btn btn-primary" id="btn-prob-next">Kasus Berikutnya →</button>` : `<button type="button" class="btn btn-primary" id="btn-prob-retry">Ulangi / Pilih Kasus</button>`}
+            <button type="button" class="btn btn-soft" id="btn-prob-journal">📖 Jurnal</button>
+          </div>
+        `;
+        body.querySelector('#btn-prob-next')?.addEventListener('click', () => this.openProblemSolving(nextProb.id));
+        body.querySelector('#btn-prob-retry')?.addEventListener('click', () => this.openProblemSolving(sc.id));
+        body.querySelector('#btn-prob-journal')?.addEventListener('click', () => this.openLiteracyJournal('progres'));
+      });
+    });
   }
 
   openShop() {
@@ -593,7 +1038,7 @@ export class ModalController {
       `
         <div style="text-align:center;padding:8px 0;">
           <div style="font-size:54px;margin-bottom:8px;">${levelInfo.badge}</div>
-          <strong style="font-size:17px;color:var(--emerald-dark);display:block;">${esc(levelInfo.psychStage)}</strong>
+          <strong style="font-size:17px;color:var(--emerald-dark);display:block;">${esc(levelInfo.literacyStage || levelInfo.psychStage)}</strong>
           <p style="font-size:14px;line-height:1.5;color:var(--ink-muted);margin:10px 0 16px;">${esc(levelInfo.description)}</p>
           <div class="feedback-box ok"><strong>Hadiah Kenaikan Level:</strong> Bonus <b>+40 Koin</b> untuk membeli pakan sehat atau mengadopsi ternak baru!</div>
         </div>

@@ -1513,5 +1513,169 @@ html, body {
   font-size: 11px;
 }
 
+/* ===== Phase 6: Integrated Literacy System ===== */
+.sheet-tabs.tabs-4 {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
 
+.sheet-tabs.tabs-4 .tab-btn {
+  font-size: 11.5px;
+  padding: 7px 4px;
+  min-height: 34px;
+  white-space: nowrap;
+}
 
+.lit-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.lit-stat-card {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+}
+
+.lit-stat-icon {
+  font-size: 20px;
+  line-height: 1.1;
+}
+
+.lit-stat-card strong {
+  font-size: 16px;
+  color: var(--emerald-dark);
+}
+
+.lit-stat-card span:last-child {
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-weight: 700;
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filter-chip {
+  border: 1px solid rgba(30, 86, 49, 0.25);
+  background: #fff;
+  color: var(--emerald-dark);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.filter-chip.active {
+  background: var(--emerald);
+  color: #fff;
+  border-color: var(--emerald);
+}
+
+.vocab-card, .letter-card, .story-card {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.story-card.found {
+  border-color: rgba(43, 147, 72, 0.42);
+  background: #f8fcf9;
+}
+
+.vocab-context {
+  font-size: 12px;
+  font-style: italic;
+  color: var(--emerald-dark);
+  background: var(--emerald-soft);
+  padding: 6px 9px;
+  border-radius: 8px;
+}
+
+.clue-box {
+  background: #fffaf0;
+  border: 1.5px solid rgba(201, 122, 22, 0.32);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.clue-box mark {
+  background: #ffea9c;
+  color: #5c3a04;
+  padding: 1px 4px;
+  border-radius: 5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.clue-list {
+  margin: 4px 0 0 18px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tier-pill, .status-pill {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--parchment-2);
+  color: var(--ink-muted);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.status-pill.new {
+  background: #fff3cd;
+  color: #7c4a03;
+  border-color: rgba(201, 122, 22, 0.4);
+}
+
+.status-pill.ready {
+  background: var(--amber);
+  color: #fff;
+  border-color: var(--amber);
+}
+
+.status-pill.done {
+  background: var(--emerald-soft);
+  color: var(--emerald-dark);
+  border-color: rgba(30, 86, 49, 0.32);
+}
+
+.npc-dialog-bubble mark {
+  background: #ffea9c;
+  color: #5c3a04;
+  padding: 1px 4px;
+  border-radius: 5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (max-width: 720px) {
+  .sheet-tabs.tabs-4 .tab-btn {
+    font-size: 10.5px;
+    padding: 6px 2px;
+  }
+}

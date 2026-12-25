@@ -18,7 +18,14 @@ import {
   NPCS,
   NPC_MAP,
   SOCIAL_QUESTS,
-  getRelationshipTier
+  getRelationshipTier,
+  VOCAB_CATALOG,
+  VOCAB_MAP,
+  LITERACY_LETTERS,
+  LETTER_MAP,
+  STORY_MAP,
+  PROBLEM_SCENARIOS,
+  PROBLEM_MAP
 } from '../data/content.js';
 import { DEFAULT_CHARACTER } from '../scene/CharacterModel.js';
 import { audio, DEFAULT_AUDIO_SETTINGS } from './AudioManager.js';
@@ -127,9 +134,23 @@ export function withAnimalDefaults(a) {
   return a;
 }
 
+function defaultLiteracy() {
+  return {
+    membacaSkor: 0,
+    menyimakSkor: 0,
+    kosakataDikuasai: [],
+    ceritaSelesai: 0,
+    suratStatus: {},
+    ceritaTerbuka: [],
+    masalahSelesai: [],
+    dialogKontekstual: 0,
+    unreadFlag: false
+  };
+}
+
 function makeInitialState() {
   return {
-    schemaVersion: 4,
+    schemaVersion: 5,
     started: false,
     level: 1,
     xp: 0,
@@ -192,17 +213,12 @@ function makeInitialState() {
       keputusan: 38,
       regulasiEmosi: 42
     },
-    literacy: {
-      membacaSkor: 0,
-      menyimakSkor: 0,
-      kosakataDikuasai: [],
-      ceritaSelesai: 0
-    },
+    literacy: defaultLiteracy(),
     journal: [
       {
         day: 1,
         type: 'info',
-        text: 'Selamat datang, Peternak! Rawat seluruh ternak, kelola lahan & Rumah Olah, serta jelajahi 9 wilayah Nusantara.'
+        text: 'Selamat datang, Peternak! Rawat seluruh ternak, kelola lahan & Rumah Olah, temukan kosakata, surat warga, serta cerita desa di 9 wilayah Nusantara.'
       }
     ],
     missions: {
@@ -303,6 +319,10 @@ export class GameEngine {
         parsed.schemaVersion = 4;
       }
 
+      if (!parsed.schemaVersion || parsed.schemaVersion < 5) {
+        parsed.schemaVersion = 5;
+      }
+
       // Defensive hydration
       parsed.plots = Array.isArray(parsed.plots) && parsed.plots.length === 6 ? parsed.plots : makeStarterPlots();
       parsed.craftingQueue = Array.isArray(parsed.craftingQueue) ? parsed.craftingQueue : [];
@@ -323,6 +343,31 @@ export class GameEngine {
           return found ? { ...found } : { id: q.id, status: 'available' };
         })
       };
+      const baseLit = defaultLiteracy();
+      const rawLit = parsed.literacy || {};
+      const normVocab = Array.isArray(rawLit.kosakataDikuasai)
+        ? rawLit.kosakataDikuasai
+            .filter((v) => v && v.word)
+            .map((v) => ({
+              word: String(v.word),
+              meaning: String(v.meaning || ''),
+              context: String(v.context || ''),
+              category: String(v.category || 'perawatan'),
+              icon: String(v.icon || '📖')
+            }))
+        : [];
+      parsed.literacy = {
+        ...baseLit,
+        ...rawLit,
+        kosakataDikuasai: normVocab,
+        suratStatus: rawLit.suratStatus && typeof rawLit.suratStatus === 'object' ? { ...rawLit.suratStatus } : {},
+        ceritaTerbuka: Array.isArray(rawLit.ceritaTerbuka) ? [...new Set(rawLit.ceritaTerbuka)] : [],
+        masalahSelesai: Array.isArray(rawLit.masalahSelesai) ? [...new Set(rawLit.masalahSelesai)] : [],
+        dialogKontekstual: Number(rawLit.dialogKontekstual || 0),
+        unreadFlag: !!rawLit.unreadFlag
+      };
+      parsed.missions = { caredFirst: false, playedMiniGame: false, checkedJournal: false, ...(parsed.missions || {}) };
+      parsed.journal = Array.isArray(parsed.journal) ? parsed.journal : [];
       return parsed;
     } catch {
       return null;
@@ -385,6 +430,7 @@ export class GameEngine {
   }
 
   logJournal(text, type = 'info') {
+    if (!Array.isArray(this.state.journal)) this.state.journal = [];
     this.state.journal.unshift({ day: this.state.day, type, text });
     if (this.state.journal.length > 36) this.state.journal.length = 36;
   }
@@ -397,12 +443,28 @@ export class GameEngine {
     });
   }
 
-  learnVocab(word, meaning) {
-    if (!word) return;
-    const exists = this.state.literacy.kosakataDikuasai.some((e) => e.word.toLowerCase() === word.toLowerCase());
-    if (!exists) {
-      this.state.literacy.kosakataDikuasai.push({ word, meaning });
+  learnVocab(word, meaning, context = '', category = 'perawatan', icon = '📖', id = null) {
+    if (!word) return { isNew: false, entry: null };
+    const lit = this._ensureLiteracy();
+    const existing = lit.kosakataDikuasai.find((e) => e.word.toLowerCase() === String(word).toLowerCase());
+    if (existing) {
+      if (meaning && !existing.meaning) existing.meaning = meaning;
+      if (context && !existing.context) existing.context = context;
+      if (category && (!existing.category || existing.category === 'perawatan')) existing.category = category;
+      if (icon && (!existing.icon || existing.icon === '📖')) existing.icon = icon;
+      if (id && !existing.id) existing.id = id;
+      return { isNew: false, entry: existing };
     }
+    const entry = {
+      id: id || `custom_${String(word).toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+      word: String(word),
+      meaning: String(meaning || ''),
+      context: String(context || ''),
+      category: String(category || 'perawatan'),
+      icon: String(icon || '📖')
+    };
+    lit.kosakataDikuasai.push(entry);
+    return { isNew: true, entry };
   }
 
   addXP(amount) {
@@ -414,7 +476,7 @@ export class GameEngine {
         this.state.level = next.level;
         this.state.coins += 40;
         leveledUpTo = next;
-        this.logJournal(`Naik level menjadi ${next.title} (${next.psychStage})! Bonus +40 koin.`, 'levelup');
+        this.logJournal(`Naik level menjadi ${next.title} (${next.literacyStage || next.psychStage})! Bonus +40 koin.`, 'levelup');
       } else {
         break;
       }
@@ -631,6 +693,8 @@ export class GameEngine {
     animal.comfort = clamp(animal.comfort + 10);
     animal.bond = clamp(animal.bond + 3);
     this.state.missions.caredFirst = true;
+    this.discoverVocabByTrigger('species', animal.species);
+    this._checkLetterProgress('groom_or_clean');
     this.addPsych({ ketelitian: 3, empati: 2 });
     this.addXP(13);
     this._hist(animal, 'Disikat dan dibersihkan oleh Peternak.');
@@ -688,6 +752,8 @@ export class GameEngine {
         this.addXP(12);
         this.logJournal(`${animal.name} diberi ${item.name} sebagai pencegahan kesehatan.`, 'good');
       }
+      this.discoverVocabByTrigger('species', animal.species);
+      this._checkLetterProgress('feed_safe');
       audio.play('heal');
       if (this.callbacks.onCareEffect) this.callbacks.onCareEffect(animal.id, 'heal');
       this.save();
@@ -710,6 +776,8 @@ export class GameEngine {
       animal.weight = clamp(animal.weight + item.effects.hunger * (overfed ? 0.12 : 0.05));
     }
     this._hist(animal, `Diberi ${item.name}.`);
+    this.discoverVocabByTrigger('species', animal.species);
+    this._checkLetterProgress('feed_safe');
     this.addPsych({ ketelitian: 2, empati: 2 });
     this.addXP(15);
     this.logJournal(`${animal.name} diberi ${item.name} yang aman dan bersih.`, 'good');
@@ -731,6 +799,7 @@ export class GameEngine {
     animal.comfort = clamp(animal.comfort + 5);
     this._hist(animal, 'Dielus dan ditenangkan oleh Peternak.');
     this.state.missions.caredFirst = true;
+    this.discoverVocabByTrigger('species', animal.species);
     this.addPsych({ empati: 4, regulasiEmosi: 3 });
     this.addXP(12);
     this.logJournal(`Peternak menenangkan dan mengelus ${animal.name} dengan lembut.`, 'good');
@@ -739,7 +808,7 @@ export class GameEngine {
     if (this.callbacks.onCareEffect) this.callbacks.onCareEffect(animal.id, 'heart');
     this.save();
     this._emit();
-    return `${animal.name} tampak senang dan lebih tenang! (+Empati, +12 XP)`;
+    return `${animal.name} tampak senang dan lebih tenang! (+12 XP)`;
   }
 
   cleanCoop(animalId) {
@@ -750,6 +819,8 @@ export class GameEngine {
     animal.cleanliness = clamp(animal.cleanliness + 22);
     this._hist(animal, 'Area kandang dibersihkan.');
     this.state.missions.caredFirst = true;
+    this.discoverVocabByTrigger('species', animal.species);
+    this._checkLetterProgress('groom_or_clean');
     this.addPsych({ ketelitian: 4 });
     this.addXP(14);
     this.logJournal(`Peternak membersihkan area kandang ${animal.name} hingga higienis.`, 'good');
@@ -757,7 +828,7 @@ export class GameEngine {
     if (this.callbacks.onCareEffect) this.callbacks.onCareEffect(animal.id, 'heal');
     this.save();
     this._emit();
-    return `Kandang ${animal.name} bersih & sehat! (+Ketelitian, +14 XP)`;
+    return `Kandang ${animal.name} bersih & sehat! (+14 XP)`;
   }
 
   harvestProduce(animalId) {
@@ -958,6 +1029,7 @@ export class GameEngine {
     this.state.inventory.rumput_gajah = (this.state.inventory.rumput_gajah || 0) + 1;
     this.state.inventory.jagung_pipil = (this.state.inventory.jagung_pipil || 0) + 1;
     this.state.missions.caredFirst = true;
+    this._checkLetterProgress('forage_any');
     this.addPsych({ ketelitian: 3, empati: 2 });
     this.addXP(12);
     this.logJournal('Memetik 1 Rumput Gajah Muda dan 1 Jagung Pipil Kering segar dari Perkebunan Hijauan!', 'good');
@@ -975,6 +1047,7 @@ export class GameEngine {
     p.state = 'tilled';
     p.hasWeeds = false;
     p.moisture = 20;
+    this._checkLetterProgress('farm_plot');
     this.addXP(6);
     audio.play('hoe');
     if (this.callbacks.onPlotAction) this.callbacks.onPlotAction(plotId, 'till');
@@ -1000,6 +1073,8 @@ export class GameEngine {
     const isRain = this.state.world.weather === 'hujan' || this.state.world.weather === 'hujan_deras';
     p.watered = isRain;
     p.moisture = isRain ? 100 : 25;
+    this.discoverVocabByTrigger('crop', crop.id);
+    this._checkLetterProgress('farm_plot');
     this.addXP(8);
     audio.play('plant');
     if (this.callbacks.onPlotAction) this.callbacks.onPlotAction(plotId, 'plant');
@@ -1013,6 +1088,7 @@ export class GameEngine {
     if (!p || p.state !== 'planted') return { ok: false, message: 'Tidak ada tanaman untuk disiram.' };
     p.watered = true;
     p.moisture = 100;
+    this._checkLetterProgress('farm_plot');
     this.addXP(5);
     audio.play('water');
     if (this.callbacks.onPlotAction) this.callbacks.onPlotAction(plotId, 'water');
@@ -1044,6 +1120,7 @@ export class GameEngine {
       }
     }
     if (msgs.length === 0) return { ok: false, message: 'Tanaman sudah bersih & terawat (stok pupuk kosong).' };
+    this._checkLetterProgress('farm_plot');
     audio.play('plant');
     if (this.callbacks.onPlotAction) this.callbacks.onPlotAction(plotId, 'tend');
     this.save();
@@ -1065,6 +1142,8 @@ export class GameEngine {
     p.moisture = 20;
     p.fertilized = false;
     p.hasWeeds = false;
+    this.discoverVocabByTrigger('crop', crop.id);
+    this._checkLetterProgress('farm_plot');
     this.addXP(16);
     this.logJournal(`Panen ${qty}x ${crop.name} dari lahan pertanian!`, 'good');
     audio.play('harvest');
@@ -1165,6 +1244,8 @@ export class GameEngine {
       ready: false
     };
     this.state.craftingQueue.push(job);
+    this.discoverVocabByTrigger('station', 'rumah_olah');
+    this._checkLetterProgress('craft_item');
     audio.play('tool');
     this.save();
     this._emit();
@@ -1178,6 +1259,8 @@ export class GameEngine {
     if (!job.ready) return { ok: false, message: 'Masih dalam proses pengolahan.' };
     this.state.craftingQueue.splice(idx, 1);
     this.state.inventory[job.outputId] = (this.state.inventory[job.outputId] || 0) + 1;
+    this.discoverVocabByTrigger('station', 'rumah_olah');
+    this._checkLetterProgress('craft_item');
     this.addXP(job.xp || 15);
     audio.play('harvest');
     this.logJournal(`Mengambil 1x ${job.name} dari Rumah Olah!`, 'good');
@@ -1265,6 +1348,7 @@ export class GameEngine {
     if (!REGION_MAP[regionId]) return;
     if (this.state.world.currentRegion !== regionId) {
       this.state.world.currentRegion = regionId;
+      this.discoverVocabByTrigger('region', regionId);
       this.save();
     }
   }
@@ -1290,6 +1374,7 @@ export class GameEngine {
     Object.entries(r.inv).forEach(([k, q]) => {
       this.state.inventory[k] = (this.state.inventory[k] || 0) + q;
     });
+    this._checkLetterProgress('forage_any');
     this.addXP(14);
     this.logJournal(r.msg, 'good');
     audio.play('pickup');
@@ -1329,6 +1414,18 @@ export class GameEngine {
     if (npcId === 'raka') {
       this.state.social.talkedRakaHill = true;
     }
+    if (npcId === 'raka' || npcId === 'drh_sari') {
+      this._checkLetterProgress('hill_or_bukit');
+    }
+    const lit = this._ensureLiteracy();
+    let learnedVocab = null;
+    if (dNode.contextual && dNode.vocab?.word) {
+      this.learnVocab(dNode.vocab.word, dNode.vocab.meaning, dNode.vocab.context || '', 'perawatan', npc.icon || '💬');
+      learnedVocab = dNode.vocab;
+      if (choice.isBest) {
+        lit.dialogKontekstual = (lit.dialogKontekstual || 0) + 1;
+      }
+    }
     if (choice.psych) this.addPsych(choice.psych);
     this.addXP(firstToday ? (choice.xp || 10) : 4);
     this.logJournal(`Ngobrol bersama ${npc.name} (+${gainAff} keakraban).`, 'good');
@@ -1342,7 +1439,10 @@ export class GameEngine {
       affinityDelta: gainAff,
       npcExpr: choice.npcExpr || 'senang',
       playerExpr: choice.playerExpr || 'senang',
-      tier: getRelationshipTier(st.affinity)
+      tier: getRelationshipTier(st.affinity),
+      contextual: !!dNode.contextual,
+      isBest: !!choice.isBest,
+      vocab: learnedVocab
     };
   }
 
@@ -1428,14 +1528,243 @@ export class GameEngine {
   }
 
   recordHillClimb() {
-    if (this.state.social?.climbedHill) return false;
-    this.state.social.climbedHill = true;
-    this.addXP(15);
-    this.logJournal('Peternak berhasil mendaki puncak bukit di desa Nusantara!', 'good');
+    let isNew = false;
+    if (!this.state.social?.climbedHill) {
+      this.state.social.climbedHill = true;
+      this.addXP(15);
+      this.logJournal('Peternak berhasil mendaki puncak bukit di desa Nusantara!', 'good');
+      audio.play('levelup');
+      isNew = true;
+    }
+    this._checkLetterProgress('hill_or_bukit');
+    this.save();
+    this._emit();
+    return isNew;
+  }
+
+  // ===== FASE 6: LITERASI TERINTEGRASI (KOSAKATA, SURAT, CERITA, KASUS LAPANGAN) =====
+
+  _ensureLiteracy() {
+    if (!this.state.literacy) this.state.literacy = defaultLiteracy();
+    const l = this.state.literacy;
+    if (!Array.isArray(l.kosakataDikuasai)) l.kosakataDikuasai = [];
+    if (!l.suratStatus || typeof l.suratStatus !== 'object') l.suratStatus = {};
+    if (!Array.isArray(l.ceritaTerbuka)) l.ceritaTerbuka = [];
+    if (!Array.isArray(l.masalahSelesai)) l.masalahSelesai = [];
+    if (typeof l.dialogKontekstual !== 'number') l.dialogKontekstual = 0;
+    return l;
+  }
+
+  discoverVocab(vocabId) {
+    const v = VOCAB_MAP[vocabId];
+    if (!v) return { isNew: false, entry: null };
+    const res = this.learnVocab(v.word, v.meaning, v.context, v.category, v.icon, v.id);
+    if (res.isNew) {
+      this._ensureLiteracy().unreadFlag = true;
+      this.addXP(6);
+      this.logJournal(`Kosakata baru ditemukan: "${v.word}" (${v.category}).`, 'good');
+      audio.play('pickup');
+      if (this.callbacks.onVocabDiscovered) this.callbacks.onVocabDiscovered(res.entry);
+      this.save();
+      this._emit();
+    }
+    return res;
+  }
+
+  discoverVocabByTrigger(triggerType, triggerKey) {
+    const match = VOCAB_CATALOG.find((v) => v.triggerType === triggerType && v.triggerKey === triggerKey);
+    if (!match) return { isNew: false, entry: null };
+    return this.discoverVocab(match.id);
+  }
+
+  isLetterUnlocked(letterId) {
+    const letter = LETTER_MAP[letterId];
+    if (!letter) return false;
+    return this.state.level >= (letter.unlockLevel || 1);
+  }
+
+  getLetterStatus(letterId) {
+    const l = this._ensureLiteracy();
+    return l.suratStatus[letterId] || 'unread';
+  }
+
+  readLetter(letterId) {
+    const letter = LETTER_MAP[letterId];
+    if (!letter) return { ok: false, message: 'Surat tidak ditemukan.' };
+    if (!this.isLetterUnlocked(letterId)) {
+      return { ok: false, message: `Terbuka di Level ${letter.unlockLevel}.` };
+    }
+    const lit = this._ensureLiteracy();
+    let status = lit.suratStatus[letterId] || 'unread';
+    if (status === 'unread') {
+      status = 'active';
+      lit.suratStatus[letterId] = 'active';
+      if (letter.actionType === 'hill_or_bukit' && this.state.social?.climbedHill) {
+        status = 'completed';
+        lit.suratStatus[letterId] = 'completed';
+        lit.unreadFlag = true;
+        if (this.callbacks.onLetterReady) this.callbacks.onLetterReady(letter);
+      }
+      this.logJournal(`Membaca ${letter.kindLabel}: "${letter.title}".`, 'info');
+    }
+    if (letter.vocab?.word) {
+      this.learnVocab(
+        letter.vocab.word,
+        letter.vocab.meaning,
+        letter.vocab.context || '',
+        'perawatan',
+        letter.icon || '✉️'
+      );
+    }
+    this.save();
+    this._emit();
+    return { ok: true, status, letter };
+  }
+
+  _checkLetterProgress(actionType) {
+    const lit = this._ensureLiteracy();
+    let anyReady = false;
+    LITERACY_LETTERS.forEach((letter) => {
+      if (letter.actionType === actionType && lit.suratStatus[letter.id] === 'active') {
+        lit.suratStatus[letter.id] = 'completed';
+        lit.unreadFlag = true;
+        anyReady = true;
+        this.logJournal(`Tugas dari "${letter.title}" selesai! Klaim hadiah di Jurnal (📖).`, 'good');
+        if (this.callbacks.onLetterReady) this.callbacks.onLetterReady(letter);
+      }
+    });
+    return anyReady;
+  }
+
+  claimLetterReward(letterId) {
+    const letter = LETTER_MAP[letterId];
+    if (!letter) return { ok: false, message: 'Surat tidak ditemukan.' };
+    const lit = this._ensureLiteracy();
+    if (lit.suratStatus[letterId] !== 'completed') {
+      return { ok: false, message: 'Selesaikan aktivitas dari surat ini terlebih dahulu.' };
+    }
+    lit.suratStatus[letterId] = 'claimed';
+    lit.membacaSkor = (lit.membacaSkor || 0) + 1;
+    this.state.coins += letter.rewardCoins || 25;
+    Object.entries(letter.rewardItems || {}).forEach(([k, q]) => {
+      this.state.inventory[k] = (this.state.inventory[k] || 0) + q;
+    });
+    if (letter.vocab?.word) {
+      this.learnVocab(letter.vocab.word, letter.vocab.meaning, letter.vocab.context || '', 'perawatan', letter.icon || '✉️');
+    }
+    this.addXP(letter.rewardXp || 25);
+    this.logJournal(`Hadiah ${letter.kindLabel} "${letter.title}" diklaim (+${letter.rewardCoins} koin).`, 'levelup');
     audio.play('levelup');
     this.save();
     this._emit();
-    return true;
+    return { ok: true, message: `Hadiah diterima: +${letter.rewardCoins} Koin, +${letter.rewardXp} XP!` };
+  }
+
+  isStoryDiscovered(storyId) {
+    return this._ensureLiteracy().ceritaTerbuka.includes(storyId);
+  }
+
+  discoverStory(storyId) {
+    const story = STORY_MAP[storyId];
+    if (!story) return { ok: false, isNew: false, story: null };
+    const lit = this._ensureLiteracy();
+    const isNew = !lit.ceritaTerbuka.includes(storyId);
+    if (isNew) {
+      lit.ceritaTerbuka.push(storyId);
+      lit.unreadFlag = true;
+      this.state.coins += story.rewardCoins || 15;
+      this.addXP(story.rewardXp || 25);
+      this.logJournal(`Menemukan Cerita Bab ${story.chapter}: "${story.title}" (+${story.rewardXp} XP).`, 'levelup');
+      audio.play('levelup');
+    }
+    if (story.vocab?.word) {
+      this.learnVocab(
+        story.vocab.word,
+        story.vocab.meaning,
+        story.vocab.context || '',
+        'wilayah',
+        story.icon || '📜'
+      );
+    }
+    this.save();
+    this._emit();
+    return { ok: true, isNew, story };
+  }
+
+  isProblemSolved(scenarioId) {
+    return this._ensureLiteracy().masalahSelesai.includes(scenarioId);
+  }
+
+  getUnlockedProblems() {
+    return PROBLEM_SCENARIOS.filter((p) => this.state.level >= (p.minLevel || 1));
+  }
+
+  getNextAdaptiveProblem() {
+    const unlocked = this.getUnlockedProblems();
+    const unsolvedUnlocked = unlocked.filter((p) => !this.isProblemSolved(p.id));
+    if (unsolvedUnlocked.length > 0) {
+      // Pick highest appropriate tier matching current player level
+      const sorted = [...unsolvedUnlocked].sort((a, b) => (b.minLevel || 1) - (a.minLevel || 1));
+      return sorted[0];
+    }
+    const anyUnsolved = PROBLEM_SCENARIOS.find((p) => !this.isProblemSolved(p.id));
+    return anyUnsolved || unlocked[0] || PROBLEM_SCENARIOS[0];
+  }
+
+  solveProblemScenario(scenarioId, choiceIndex) {
+    const sc = PROBLEM_MAP[scenarioId];
+    if (!sc) return { ok: false, message: 'Kasus tidak ditemukan.' };
+    const ch = sc.choices[choiceIndex];
+    if (!ch) return { ok: false, message: 'Pilihan tidak valid.' };
+    const lit = this._ensureLiteracy();
+    const alreadySolved = lit.masalahSelesai.includes(scenarioId);
+    if (sc.vocab?.word) {
+      this.learnVocab(sc.vocab.word, sc.vocab.meaning, sc.vocab.context || '', 'perawatan', sc.icon || '🧩');
+    }
+    this.state.missions.playedMiniGame = true;
+    const xpGain = ch.isBest ? (alreadySolved ? Math.round((ch.xp || 30) * 0.4) : (ch.xp || 30)) : (ch.xp || 8);
+    const coinGain = ch.isBest ? (alreadySolved ? Math.round((ch.coins || 20) * 0.4) : (ch.coins || 20)) : (ch.coins || 5);
+    this.state.coins += coinGain;
+    if (ch.isBest && !alreadySolved) {
+      lit.masalahSelesai.push(scenarioId);
+      lit.membacaSkor = (lit.membacaSkor || 0) + 1;
+      Object.entries(ch.items || {}).forEach(([k, q]) => {
+        this.state.inventory[k] = (this.state.inventory[k] || 0) + q;
+      });
+      this.logJournal(`Kasus lapangan tuntas: "${sc.title}" (+${coinGain} koin).`, 'good');
+    }
+    audio.play(ch.isBest ? 'correct' : 'wrong');
+    this.addXP(xpGain);
+    this.save();
+    this._emit();
+    return {
+      ok: true,
+      isBest: !!ch.isBest,
+      alreadySolved,
+      feedback: ch.feedback,
+      xpGain,
+      coinGain,
+      items: ch.isBest && !alreadySolved ? (ch.items || {}) : {},
+      vocab: sc.vocab || null
+    };
+  }
+
+  hasLiteracyNotification() {
+    const lit = this._ensureLiteracy();
+    if (lit.unreadFlag) return true;
+    return LITERACY_LETTERS.some((letter) => {
+      if (!this.isLetterUnlocked(letter.id)) return false;
+      const st = lit.suratStatus[letter.id] || 'unread';
+      return st === 'completed' || st === 'unread';
+    });
+  }
+
+  clearLiteracyNotification() {
+    const lit = this._ensureLiteracy();
+    if (lit.unreadFlag) {
+      lit.unreadFlag = false;
+      this.save();
+    }
   }
 
   getActiveMission() {
@@ -1443,10 +1772,14 @@ export class GameEngine {
       return 'Misi 1: Gerakkan Peternak mendekati hewan ternak di kandang untuk merawat, mengelus, & memberi pakan aman.';
     }
     if (!this.state.missions.playedMiniGame) {
-      return 'Misi 2: Buka tombol Mini-Game untuk mengasah literasi membaca, menyimak audio, dan psikologi.';
+      return 'Misi 2: Buka Arena Mini-Game atau Kasus Lapangan untuk mengasah literasi membaca, menyimak audio, dan pemecahan masalah.';
     }
     if (!this.state.missions.checkedJournal) {
-      return 'Misi 3: Buka Psikologi & Literasi untuk melihat perkembangan 4 dimensi psikologimu!';
+      return 'Misi 3: Buka Jurnal Literasi (📖) untuk membaca surat warga, daftar kosakata, dan progres cerita desamu!';
+    }
+    const readyLetter = LITERACY_LETTERS.find((l) => this.getLetterStatus(l.id) === 'completed');
+    if (readyLetter) {
+      return `Hadiah surat "${readyLetter.title}" siap diklaim di Jurnal Literasi (📖)!`;
     }
     const poisoned = this.state.animals.find((a) => a.status === 'poisoned');
     if (poisoned) {
@@ -1456,6 +1789,6 @@ export class GameEngine {
     if (harvest) {
       return `${harvest.name} siap dipanen hasilnya! Ketuk untuk mengumpulkan koin dan XP.`;
     }
-    return `Terus jaga kesehatan ternak & tingkatkan level menuju ${this.getNextLevelInfo()?.title || 'Maestro Peternak Nusantara'}!`;
+    return `Jelajahi kosakata, surat, dan cerita desa menuju ${this.getNextLevelInfo()?.title || 'Maestro Peternak Nusantara'}!`;
   }
 }

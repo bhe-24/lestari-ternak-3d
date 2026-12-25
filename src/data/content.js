@@ -122,6 +122,7 @@ export const LEVELS = [
     xpRequired: 0,
     title: 'Peternak Pemula',
     psychStage: 'Tahap Pengenalan & Kepekaan',
+    literacyStage: 'Penjelajah Kata & Sinyal Ternak',
     badge: '🌱',
     description: 'Belajar mengenali sinyal lapar, haus, dan bahasa tubuh dasar Ayam, Sapi, serta Kerbau.'
   },
@@ -130,6 +131,7 @@ export const LEVELS = [
     xpRequired: 120,
     title: 'Peternak Teliti',
     psychStage: 'Tahap Ketelitian & Literasi Dasar',
+    literacyStage: 'Pembaca Label & Petunjuk Kandang',
     badge: '📖',
     description: 'Membaca label pakan dan aturan obat dengan saksama untuk mencegah keracunan ternak.'
   },
@@ -138,6 +140,7 @@ export const LEVELS = [
     xpRequired: 280,
     title: 'Peternak Empatis',
     psychStage: 'Tahap Empati & Komunikasi',
+    literacyStage: 'Penyimak & Pengamat Desa',
     badge: '💚',
     description: 'Memahami emosi ternak saat stres, menyimak nasihat dokter hewan, dan merawat dengan lembut.'
   },
@@ -146,6 +149,7 @@ export const LEVELS = [
     xpRequired: 480,
     title: 'Peternak Bijaksana',
     psychStage: 'Tahap Pengambilan Keputusan Kritis',
+    literacyStage: 'Pemecah Masalah Lapangan',
     badge: '🧠',
     description: 'Tenang saat kondisi darurat, mampu menganalisis penyebab keracunan, dan memilih solusi tepat.'
   },
@@ -154,6 +158,7 @@ export const LEVELS = [
     xpRequired: 740,
     title: 'Maestro Peternak Nusantara',
     psychStage: 'Tahap Kematangan Psikologi & Literasi Tinggi',
+    literacyStage: 'Pustakawan Peternak Nusantara',
     badge: '🏆',
     description: 'Teladan peternak yang menyatukan kasih sayang, ketelitian membaca, dan kecakapan menyimak.'
   }
@@ -1299,6 +1304,36 @@ export const NPCS = [
           { text: 'Siap, saya selalu baca label!', reply: 'Bagus sekali! Itu ciri Peternak yang bertanggung jawab.', affinityDelta: 12, xp: 14, psych: { ketelitian: 3 }, npcExpr: 'senang', playerExpr: 'fokus' },
           { text: 'Oh begitu ya, saya baru tahu.', reply: 'Bagus sudah tahu sekarang. Papan Literasi di lumbung juga banyak petunjuknya.', affinityDelta: 8, xp: 10, psych: { ketelitian: 2 }, npcExpr: 'netral', playerExpr: 'kaget' }
         ]
+      },
+      {
+        contextual: true,
+        clueText: 'Catatan kebun Pak Budi: "Daun singkong yang baru dipetik harus dijemur dan dilayukan selama 1 hari agar zat <mark data-vocab="sianida">sianida</mark> alaminya turun."',
+        prompt: 'Menurut catatanku tadi, apa yang harus kita lakukan sebelum memberi daun singkong kepada sapi atau kerbau?',
+        vocab: {
+          word: 'sianida',
+          meaning: 'Zat racun alami pada daun singkong mentah yang berkurang jika dilayukan atau dimasak.',
+          context: 'Pak Budi selalu melayukan daun singkong di bawah matahari sebelum diberikan ke ternak.'
+        },
+        choices: [
+          { text: 'Menjemur dan melayukannya selama satu hari lebih dulu supaya aman.', reply: 'Tepat sekali, Peternak! Membaca catatan dulu memang menyelamatkan ternak.', affinityDelta: 16, xp: 18, isBest: true, psych: { ketelitian: 3 }, npcExpr: 'semangat', playerExpr: 'fokus' },
+          { text: 'Memberikannya langsung selagi getah putihnya masih segar.', reply: 'Wah jangan, daun singkong mentah masih mengandung sianida tinggi.', affinityDelta: 4, xp: 6, isBest: false, psych: {}, npcExpr: 'cemas', playerExpr: 'netral' },
+          { text: 'Menyimpannya di ember air selokan semalaman.', reply: 'Air selokan justru mencemari pakan dengan bakteri berbahaya.', affinityDelta: 4, xp: 6, isBest: false, psych: {}, npcExpr: 'cemas', playerExpr: 'netral' }
+        ]
+      },
+      {
+        contextual: true,
+        clueText: 'Papan jadwal kebun: "Saat hujan turun, tanaman di petak terbuka otomatis terairi penuh tanpa perlu disiram lagi. Beri <mark data-vocab="kompos">kompos</mark> agar panen tambah lebat."',
+        prompt: 'Hari ini sedang hujan lebat. Menurut papan jadwal tadi, kegiatan mana yang paling tepat untuk kebun?',
+        vocab: {
+          word: 'kompos',
+          meaning: 'Pupuk alami hasil penguraian bahan organik atau kotoran ternak untuk menyuburkan tanah.',
+          context: 'Kompos kelinci dan pupuk organik kerbau membuat panen di petak lahan meningkat.'
+        },
+        choices: [
+          { text: 'Hemat waktu penyiraman, cabut gulma atau tambah kompos agar tanah makin subur.', reply: 'Mantap! Kamu menangkap isi papan jadwal dengan jeli sekali.', affinityDelta: 16, xp: 18, isBest: true, psych: { keputusan: 3 }, npcExpr: 'senang', playerExpr: 'senang' },
+          { text: 'Menyiram terus berulang-ulang di tengah hujan deras.', reply: 'Sudah basah oleh hujan, jadi tenagamu bisa dipakai merawat ternak dulu.', affinityDelta: 6, xp: 8, isBest: false, psych: {}, npcExpr: 'netral', playerExpr: 'netral' },
+          { text: 'Membiarkan gulma tumbuh menutupi seluruh tanaman.', reply: 'Gulma tetap perlu dibersihkan supaya nutrisi tidak terbagi.', affinityDelta: 5, xp: 6, isBest: false, psych: {}, npcExpr: 'netral', playerExpr: 'netral' }
+        ]
       }
     ]
   },
@@ -1344,6 +1379,36 @@ export const NPCS = [
         choices: [
           { text: 'Asyik, bisa hemat waktu!', reply: 'Betul! Waktumu bisa dipakai mengelus ternak atau ngobrol di desa.', affinityDelta: 10, xp: 10, psych: { regulasiEmosi: 2 }, npcExpr: 'senang', playerExpr: 'senang' },
           { text: 'Ternak juga butuh tempat berteduh ya.', reply: 'Benar sekali! Tingkatkan kandang biar mereka makin nyaman.', affinityDelta: 12, xp: 13, psych: { empati: 3 }, npcExpr: 'semangat', playerExpr: 'fokus' }
+        ]
+      },
+      {
+        contextual: true,
+        clueText: 'Daftar harga koperasi: "Telur Segar mentah = 22 koin. Untuk membuat 1 Kue Bolu Desa (76 koin) di Rumah Olah dibutuhkan 2 butir telur."',
+        prompt: 'Menurut daftar di meja kasir itu, mana yang memberi hasil koin lebih besar dari 2 butir telur?',
+        vocab: {
+          word: 'omzet',
+          meaning: 'Total uang yang diterima dari penjualan barang hasil ternak atau olahan.',
+          context: 'Mengolah telur menjadi kue bolu membantu meningkatkan omzet Warung Koperasi.'
+        },
+        choices: [
+          { text: 'Mengolah 2 telur menjadi 1 Kue Bolu Desa (76 koin) lebih tinggi daripada menjual mentah (44 koin).', reply: 'Pintar banget hitungannya! Itulah keuntungan mengolah hasil ternak dulu!', affinityDelta: 16, xp: 18, isBest: true, psych: { keputusan: 3 }, npcExpr: 'semangat', playerExpr: 'senang' },
+          { text: 'Menjual 2 telur mentah langsung karena 44 koin lebih besar dari 76 koin.', reply: 'Coba periksa lagi angkanya ya, 76 koin jauh lebih besar dari 44 koin.', affinityDelta: 5, xp: 6, isBest: false, psych: {}, npcExpr: 'netral', playerExpr: 'netral' },
+          { text: 'Membagi telur mentah tanpa menghitung biaya dan nilai jual.', reply: 'Boleh berbagi hadiah, tapi untuk jualan tetap perlu teliti membaca daftar harga.', affinityDelta: 6, xp: 8, isBest: false, psych: {}, npcExpr: 'netral', playerExpr: 'netral' }
+        ]
+      },
+      {
+        contextual: true,
+        clueText: 'Peringatan gudang toko: "Simpan pakan kering jauh dari hujan dan selalu periksa tanggal <mark data-vocab="kedaluwarsa">kedaluwarsa</mark> serta segel karung."',
+        prompt: 'Kalau ada karung jagung murah tetapi segelnya sobek dan bau apek, sebaiknya bagaimana?',
+        vocab: {
+          word: 'kedaluwarsa',
+          meaning: 'Batas waktu aman suatu bahan pakan atau obat sebelum rusak dan berbahaya.',
+          context: 'Ibu Ratna selalu memeriksa tanggal kedaluwarsa sebelum menaruh pakan di rak koperasi.'
+        },
+        choices: [
+          { text: 'Tolak karung itu dan pilih pakan bersegel utuh dengan tanggal aman.', reply: 'Tepat sekali! Koperasi sehat selalu mengutamakan keselamatan ternak pelanggan.', affinityDelta: 16, xp: 18, isBest: true, psych: { ketelitian: 3 }, npcExpr: 'senang', playerExpr: 'fokus' },
+          { text: 'Tetap beli karena harganya paling murah di pasar.', reply: 'Hemat sesaat bisa membahayakan ternak kalau jagungnya berjamur, Peternak.', affinityDelta: 5, xp: 6, isBest: false, psych: {}, npcExpr: 'cemas', playerExpr: 'netral' },
+          { text: 'Hapus tanggal pada karung supaya tidak ada yang tahu.', reply: 'Wah jangan! Kejujuran label itu penting banget untuk keselamatan bersama.', affinityDelta: 4, xp: 6, isBest: false, psych: {}, npcExpr: 'cemas', playerExpr: 'netral' }
         ]
       }
     ]
@@ -1391,6 +1456,36 @@ export const NPCS = [
           { text: 'Siap Dok, nanti saya dengarkan!', reply: 'Bagus! Pengetahuan yang baik menyelamatkan banyak nyawa ternak.', affinityDelta: 10, xp: 12, psych: { ketelitian: 2 }, npcExpr: 'senang', playerExpr: 'semangat' },
           { text: 'Apakah Dokter butuh susu segar untuk uji gizi?', reply: 'Iya kebetulan! Cek tab Misi kalau kamu punya susu di tas.', affinityDelta: 12, xp: 12, psych: { empati: 2 }, npcExpr: 'semangat', playerExpr: 'senang' }
         ]
+      },
+      {
+        contextual: true,
+        clueText: 'Buku saku klinik: "Obat luka luar berlabel merah hanya dioleskan pada kulit dan <mark data-vocab="antiseptik">antiseptik</mark> tersebut beracun bila tertelan ternak."',
+        prompt: 'Kalau seekor ayam tampak lemas karena keracunan pakan, apakah cairan obat luka luar itu boleh diminumkan?',
+        vocab: {
+          word: 'antiseptik',
+          meaning: 'Zat pembersih kuman pada luka luar kulit; tidak boleh diminum atau dicampur ke pakan.',
+          context: 'drh. Sari mengingatkan agar antiseptik luar disimpan terpisah dari botol vitamin minum.'
+        },
+        choices: [
+          { text: 'Tidak boleh, segera gunakan Arang Aktif & Oralit lalu pisahkan ayam ke tempat tenang.', reply: 'Sempurna! Ketelitianmu membaca peringatan menyelamatkan nyawa ternak.', affinityDelta: 16, xp: 18, isBest: true, psych: { ketelitian: 4 }, npcExpr: 'semangat', playerExpr: 'fokus' },
+          { text: 'Boleh sedikit supaya kuman di perut ikut bersih.', reply: 'Berbahaya sekali! Obat luar justru melukai saluran cerna ayam.', affinityDelta: 4, xp: 6, isBest: false, psych: {}, npcExpr: 'cemas', playerExpr: 'netral' },
+          { text: 'Dicampur langsung ke seluruh bak air minum kandang.', reply: 'Jangan ya, itu akan membuat seluruh ternak di kandang ikut keracunan.', affinityDelta: 4, xp: 6, isBest: false, psych: {}, npcExpr: 'cemas', playerExpr: 'netral' }
+        ]
+      },
+      {
+        contextual: true,
+        clueText: 'Catatan medis: "Kerbau memiliki sedikit kelenjar keringat, jadi ia wajib <mark data-vocab="berkubang">berkubang</mark> agar suhu tubuhnya stabil saat siang terik."',
+        prompt: 'Bima terlihat gelisah saat cuaca sangat panas di luar kubangan. Langkah paling tepat apa?',
+        vocab: {
+          word: 'berkubang',
+          meaning: 'Berendam di air atau lumpur sejuk untuk membantu kerbau menurunkan panas tubuh.',
+          context: 'Setiap siang terik, Bima berkubang di kolam kandangnya supaya tetap tenang.'
+        },
+        choices: [
+          { text: 'Biarkan Bima berkubang hingga sejuk dan sediakan air minum bersih di dekatnya.', reply: 'Tepat! Kamu benar-benar memahami kebutuhan alami kerbau lumpur.', affinityDelta: 16, xp: 18, isBest: true, psych: { empati: 3 }, npcExpr: 'senang', playerExpr: 'senang' },
+          { text: 'Paksa Bima berlari di bawah matahari supaya berkeringat.', reply: 'Kelenjar keringat kerbau sedikit, dipaksa lari justru membuatnya kelelahan panas.', affinityDelta: 4, xp: 6, isBest: false, psych: {}, npcExpr: 'cemas', playerExpr: 'netral' },
+          { text: 'Tutup kolam kubangan sepanjang musim panas.', reply: 'Kerbau justru sangat memerlukan kolam tersebut saat udara panas.', affinityDelta: 4, xp: 6, isBest: false, psych: {}, npcExpr: 'netral', playerExpr: 'netral' }
+        ]
       }
     ]
   },
@@ -1436,6 +1531,36 @@ export const NPCS = [
         choices: [
           { text: 'Benar juga, jadi lebih tenang!', reply: 'Beternak itu perjalanan santai, bukan lomba lari.', affinityDelta: 12, xp: 13, psych: { regulasiEmosi: 3 }, npcExpr: 'senang', playerExpr: 'senang' },
           { text: 'Siap kapten Darmo!', reply: 'Hahaha, bisa aja kamu!', affinityDelta: 10, xp: 10, psych: {}, npcExpr: 'semangat', playerExpr: 'semangat' }
+        ]
+      },
+      {
+        contextual: true,
+        clueText: 'Catatan dermaga: "Kapal barang baru bersandar di Kota Pelabuhan saat sore. Barang olahan mendapat bonus harga +25%, sedangkan bahan mentah hanya +10%."',
+        prompt: 'Kalau kamu membawa 1 Keju Nusantara dan ingin untung paling tinggi, ke mana sebaiknya kamu menjualnya?',
+        vocab: {
+          word: 'pasang surut',
+          meaning: 'Naik dan turunnya permukaan air laut yang terjadi secara berkala setiap hari.',
+          context: 'Bang Darmo selalu memperhatikan pasang surut air sebelum menambatkan perahu di dermaga.'
+        },
+        choices: [
+          { text: 'Ke Kota Pelabuhan karena barang olahan mendapat bonus +25%.', reply: 'Jitu banget! Keju Nusantara memang paling laku di dermaga timur.', affinityDelta: 16, xp: 18, isBest: true, psych: { keputusan: 3 }, npcExpr: 'semangat', playerExpr: 'senang' },
+          { text: 'Dibuang saja ke laut biar tidak berat dibawa.', reply: 'Waduh jangan dong, sayang banget hasil kerja keras di Rumah Olah!', affinityDelta: 4, xp: 6, isBest: false, psych: {}, npcExpr: 'kaget', playerExpr: 'netral' },
+          { text: 'Dijual ke tengah hutan tanpa pembeli.', reply: 'Di hutan tidak ada pasar ekspor seperti di dermaga, Peternak.', affinityDelta: 5, xp: 6, isBest: false, psych: {}, npcExpr: 'netral', playerExpr: 'netral' }
+        ]
+      },
+      {
+        contextual: true,
+        clueText: 'Pesan papan sungai: "Jangan biarkan air bercampur sabun cuci mengalir ke tempat minum ternak. Ambil air dari sumber yang <mark data-vocab="terlindung">terlindung</mark>."',
+        prompt: 'Tadi aku lihat ada ember air keruh berbusa di dekat jalan. Boleh nggak dipakai buat minum bebekmu?',
+        vocab: {
+          word: 'terlindung',
+          meaning: 'Tertutup atau aman dari kotoran, debu, hujan, maupun bahan kimia.',
+          context: 'Air minum ternak sebaiknya disimpan di wadah terlindung agar tetap jernih.'
+        },
+        choices: [
+          { text: 'Tidak boleh, karena air berbusa tercemar sabun; ambil air sumur atau Danau Biru saja.', reply: 'Mantap! Ketelitianmu bikin bebek dan ikan sungai tetap sehat.', affinityDelta: 16, xp: 18, isBest: true, psych: { ketelitian: 3 }, npcExpr: 'senang', playerExpr: 'fokus' },
+          { text: 'Boleh saja asal dicampur sedikit daun.', reply: 'Daun tidak bisa menghilangkan zat deterjen di air berbusa.', affinityDelta: 5, xp: 6, isBest: false, psych: {}, npcExpr: 'cemas', playerExpr: 'netral' },
+          { text: 'Boleh kalau diberikan malam hari.', reply: 'Mau pagi atau malam, air tercemar tetap berbahaya bagi ternak.', affinityDelta: 5, xp: 6, isBest: false, psych: {}, npcExpr: 'netral', playerExpr: 'netral' }
         ]
       }
     ]
@@ -1483,6 +1608,36 @@ export const NPCS = [
           { text: 'Siap, saya mau coba bando bunga!', reply: 'Pasti cocok banget! Ekspresimu juga bisa berubah otomatis saat beraktivitas.', affinityDelta: 12, xp: 12, psych: { regulasiEmosi: 2 }, npcExpr: 'semangat', playerExpr: 'semangat' },
           { text: 'Saya lebih suka caping tradisional.', reply: 'Klasik dan teduh! Identitas Peternak Nusantara banget.', affinityDelta: 10, xp: 10, psych: {}, npcExpr: 'senang', playerExpr: 'senang' }
         ]
+      },
+      {
+        contextual: true,
+        clueText: 'Catatan resep Mbak Citra: "Untuk memintal 1 gulung benang hangat di Rumah Olah, kita cukup menyiapkan 1 wol domba yang sudah bersih dan disisir rapi."',
+        prompt: 'Aku ingin membuat 2 gulung Benang Wol untuk musim dingin. Menurut catatan resep tadi, berapa wol domba yang perlu disiapkan?',
+        vocab: {
+          word: 'pintal',
+          meaning: 'Proses memilin serat kapas atau wol hingga berubah menjadi benang panjang.',
+          context: 'Mbak Citra membantu Peternak mempelajari cara pintal wol domba menjadi benang.'
+        },
+        choices: [
+          { text: 'Siapkan 2 wol domba bersih agar cukup untuk 2 gulung benang.', reply: 'Benar sekali! Perhitungan dan bacaanmu teliti banget, Peternak!', affinityDelta: 16, xp: 18, isBest: true, psych: { ketelitian: 3 }, npcExpr: 'semangat', playerExpr: 'senang' },
+          { text: 'Cukup 1 wol domba untuk semua pesanan.', reply: 'Wah nanti benangnya cuma jadi 1 gulung dong, kurang satu.', affinityDelta: 6, xp: 8, isBest: false, psych: {}, npcExpr: 'netral', playerExpr: 'netral' },
+          { text: 'Tidak perlu wol, cukup pakai rumput gajah.', reply: 'Kalau rumput gajah itu pakan ternak, bukan bahan benang wol.', affinityDelta: 5, xp: 6, isBest: false, psych: {}, npcExpr: 'kaget', playerExpr: 'netral' }
+        ]
+      },
+      {
+        contextual: true,
+        clueText: 'Papan taman: "Lebah dan kupu-kupu membantu <mark data-vocab="nektar">nektar</mark> bunga berpindah menjadi serbuk sari agar buah berry lebat."',
+        prompt: 'Kalau ada yang menyuruh kita mengusir semua kupu-kupu dari Taman Bunga, bagaimana tanggapanmu?',
+        vocab: {
+          word: 'nektar',
+          meaning: 'Cairan manis yang dihasilkan bunga sebagai makanan alami bagi lebah dan kupu-kupu.',
+          context: 'Saat mencari nektar, kupu-kupu ikut membantu penyerbukan bunga menjadi buah.'
+        },
+        choices: [
+          { text: 'Biarkan kupu-kupu tetap hinggap karena mereka membantu penyerbukan buah berry.', reply: 'Setuju banget! Itulah harmoni taman dan peternakan desa kita.', affinityDelta: 16, xp: 18, isBest: true, psych: { empati: 3 }, npcExpr: 'senang', playerExpr: 'senang' },
+          { text: 'Usir saja semua agar bunganya tidak pernah disentuh.', reply: 'Nanti penyerbukan terganggu dan buah berry justru berkurang.', affinityDelta: 5, xp: 6, isBest: false, psych: {}, npcExpr: 'cemas', playerExpr: 'netral' },
+          { text: 'Tutup seluruh taman memakai terpal gelap.', reply: 'Bunga butuh sinar matahari dan udara terbuka agar tetap mekar.', affinityDelta: 4, xp: 6, isBest: false, psych: {}, npcExpr: 'kaget', playerExpr: 'netral' }
+        ]
       }
     ]
   },
@@ -1528,6 +1683,36 @@ export const NPCS = [
         choices: [
           { text: 'Hebat! Kamu calon Peternak baik!', reply: 'Hehehe makasih Kak! Jadi semangat belajar merawat ternak!', affinityDelta: 13, xp: 14, psych: { empati: 3 }, npcExpr: 'semangat', playerExpr: 'senang' },
           { text: 'Jangan lupa cuci tangan sesudahnya ya.', reply: 'Siap! Habis pegang hewan harus bersih!', affinityDelta: 11, xp: 12, psych: { ketelitian: 3 }, npcExpr: 'senang', playerExpr: 'fokus' }
+        ]
+      },
+      {
+        contextual: true,
+        clueText: 'Catatan Raka: "Tadi pagi aku melihat <mark data-vocab="pelangi">pelangi</mark> kecil di kabut dekat puncak Bukit Pandang. Pemandangannya paling jelas sebelum matahari tepat di atas kepala!"',
+        prompt: 'Kalau Kakak ingin melihat pemandangan berkabut pagi seperti yang kutulis tadi, kapan waktu paling pas mendaki Bukit Pandang?',
+        vocab: {
+          word: 'pelangi',
+          meaning: 'Lengkungan warna di langit akibat cahaya matahari menembus titik air hujan atau kabut.',
+          context: 'Di Bukit Pandang, pelangi tipis sering muncul pada pagi hari saat udara lembap dan matahari mulai terbit.'
+        },
+        choices: [
+          { text: 'Berangkat pagi hari sebelum siang agar kabut masih tipis dan sejuk.', reply: 'Tepat sekali! Kakak baca catatanku dengan teliti ya! Yuk ketemu di puncak!', affinityDelta: 16, xp: 18, isBest: true, psych: { ketelitian: 3 }, npcExpr: 'semangat', playerExpr: 'senang' },
+          { text: 'Berangkat tengah malam saat gelap gulita.', reply: 'Wah gelap banget Kak, pemandangan bukitnya nggak bakal kelihatan.', affinityDelta: 5, xp: 6, isBest: false, psych: {}, npcExpr: 'kaget', playerExpr: 'netral' },
+          { text: 'Menunggu saat tengah hari yang terik sekali.', reply: 'Siang bolong biasanya kabutnya sudah hilang semua, Kak.', affinityDelta: 6, xp: 8, isBest: false, psych: {}, npcExpr: 'netral', playerExpr: 'netral' }
+        ]
+      },
+      {
+        contextual: true,
+        clueText: 'Pesan papan kayu di pohon: "Anak kelinci mudah kaget oleh suara langkah cepat. Dekati perlahan sambil <mark data-vocab="membungkuk">membungkuk</mark> rendah agar terasa bersahabat."',
+        prompt: 'Aku ingin mengenalkan wortel ke Milo si kelinci pemalu. Menurut pesan di papan itu, bagaimana caraku mendekatinya?',
+        vocab: {
+          word: 'membungkuk',
+          meaning: 'Menundukkan badan lebih rendah agar tidak tampak mengancam bagi hewan kecil.',
+          context: 'Saat mendekati kelinci atau anak ayam, Peternak membungkuk pelan supaya ternak merasa aman.'
+        },
+        choices: [
+          { text: 'Melangkah pelan sambil membungkuk rendah agar Milo tidak takut.', reply: 'Nah bener banget! Nanti kupakai tombol 🙇 biar Milo nyaman mendekat!', affinityDelta: 16, xp: 18, isBest: true, psych: { empati: 3 }, npcExpr: 'semangat', playerExpr: 'senang' },
+          { text: 'Berlari sekencang mungkin sambil berteriak menyapa.', reply: 'Waduh, nanti Milo malah lari masuk ke pojok kandang!', affinityDelta: 4, xp: 6, isBest: false, psych: {}, npcExpr: 'cemas', playerExpr: 'netral' },
+          { text: 'Melompat-lompat tepat di depan pagarnya.', reply: 'Kalau lompat-lompat pasti Milo kaget banget deh.', affinityDelta: 5, xp: 6, isBest: false, psych: {}, npcExpr: 'netral', playerExpr: 'netral' }
         ]
       }
     ]
@@ -1603,5 +1788,813 @@ export const SOCIAL_QUESTS = [
     rewardAffinity: 18
   }
 ];
+
+// ===== FASE 6: SISTEM LITERASI TERINTEGRASI =====
+
+export const VOCAB_CATALOG = [
+  // 8 Spesies Hewan
+  {
+    id: 'v_ayam',
+    word: 'unggas',
+    meaning: 'Kelompok hewan berkaki dua, berbulu, dan bertelur seperti ayam dan bebek.',
+    context: 'Si Jago dan Si Putih termasuk unggas yang membutuhkan jagung kering bebas jamur.',
+    category: 'hewan',
+    icon: '🐓',
+    triggerType: 'species',
+    triggerKey: 'ayam'
+  },
+  {
+    id: 'v_sapi',
+    word: 'ruminansia',
+    meaning: 'Ternak pemamah biak dengan lambung khusus pengolah serat tumbuhan seperti sapi, kerbau, kambing, dan domba.',
+    context: 'Sapi perah Melati adalah ruminansia yang menghasilkan susu segar dari rumput gajah.',
+    category: 'hewan',
+    icon: '🐄',
+    triggerType: 'species',
+    triggerKey: 'sapi'
+  },
+  {
+    id: 'v_kerbau',
+    word: 'kubangan',
+    meaning: 'Cekungan berisi air atau lumpur bersih tempat kerbau menyejukkan suhu tubuhnya.',
+    context: 'Bima senang berendam di kubangan saat siang terik agar tetap tenang dan segar.',
+    category: 'hewan',
+    icon: '🐃',
+    triggerType: 'species',
+    triggerKey: 'kerbau'
+  },
+  {
+    id: 'v_kambing',
+    word: 'hijauan',
+    meaning: 'Tanaman pakan ternak berupa rumput dan dedaunan segar yang aman dari pestisida.',
+    context: 'Cempe makan hijauan muda setiap pagi supaya tubuhnya tumbuh kuat.',
+    category: 'hewan',
+    icon: '🐐',
+    triggerType: 'species',
+    triggerKey: 'kambing'
+  },
+  {
+    id: 'v_bebek',
+    word: 'selaput',
+    meaning: 'Lapisan kulit tipis di antara jari kaki bebek yang membantunya berenang di air.',
+    context: 'Kaki berselaput membuat Meri lincah berenang di kolam kecil dekat kandang bebek.',
+    category: 'hewan',
+    icon: '🦆',
+    triggerType: 'species',
+    triggerKey: 'bebek'
+  },
+  {
+    id: 'v_domba',
+    word: 'wol',
+    meaning: 'Serat bulu tebal dan lembut dari domba yang bisa dipintal menjadi benang hangat.',
+    context: 'Bulu dirawat dan disikat rutin agar wol dombanya bersih sebelum diolah.',
+    category: 'hewan',
+    icon: '🐑',
+    triggerType: 'species',
+    triggerKey: 'domba'
+  },
+  {
+    id: 'v_kelinci',
+    word: 'herbivora',
+    meaning: 'Hewan pemakan tumbuhan seperti sayuran, rumput, dan umbi-umbian.',
+    context: 'Sebagai herbivora kecil, Milo menyukai wortel dan kangkung yang dicuci bersih.',
+    category: 'hewan',
+    icon: '🐇',
+    triggerType: 'species',
+    triggerKey: 'kelinci'
+  },
+  {
+    id: 'v_kuda',
+    word: 'surai',
+    meaning: 'Rambut panjang yang tumbuh di sepanjang leher bagian atas kuda.',
+    context: 'Surai Surya tampak rapi dan berkilau setelah disikat dengan sabar oleh Peternak.',
+    category: 'hewan',
+    icon: '🐎',
+    triggerType: 'species',
+    triggerKey: 'kuda'
+  },
+  // 6 Tanaman & Olahan
+  {
+    id: 'v_gandum',
+    word: 'bulir',
+    meaning: 'Butiran biji-bijian yang tumbuh rapat pada tangkai tanaman seperti gandum.',
+    context: 'Saat bulir gandum menguning penuh, petak lahan siap dipanen menjadi tepung.',
+    category: 'tanaman',
+    icon: '🌾',
+    triggerType: 'crop',
+    triggerKey: 'gandum'
+  },
+  {
+    id: 'v_jagung',
+    word: 'pipil',
+    meaning: 'Biji jagung yang sudah dilepaskan dari tongkolnya dan dikeringkan.',
+    context: 'Jagung pipil kering disimpan di tempat teduh supaya tidak berjamur.',
+    category: 'tanaman',
+    icon: '🌽',
+    triggerType: 'crop',
+    triggerKey: 'jagung_pipil'
+  },
+  {
+    id: 'v_wortel',
+    word: 'umbi',
+    meaning: 'Bagian tanaman yang menggembung di dalam tanah sebagai cadangan makanan.',
+    context: 'Wortel adalah umbi berwarna oranye yang renyah dan disukai kelinci serta kuda.',
+    category: 'tanaman',
+    icon: '🥕',
+    triggerType: 'crop',
+    triggerKey: 'wortel_segar'
+  },
+  {
+    id: 'v_buah',
+    word: 'panen',
+    meaning: 'Kegiatan memetik atau mengumpulkan hasil tanaman maupun ternak yang telah matang.',
+    context: 'Panen buah berry dari lahan yang disiram dan dipupuk menghasilkan lebih banyak buah.',
+    category: 'tanaman',
+    icon: '🍓',
+    triggerType: 'crop',
+    triggerKey: 'buah_segar'
+  },
+  {
+    id: 'v_rumput',
+    word: 'pakan serat',
+    meaning: 'Makanan ternak kaya serat dari batang dan daun rumput untuk melancarkan pencernaan.',
+    context: 'Rumput gajah muda menjadi pakan serat utama bagi sapi, kerbau, dan domba.',
+    category: 'tanaman',
+    icon: '🌿',
+    triggerType: 'crop',
+    triggerKey: 'rumput_gajah'
+  },
+  {
+    id: 'v_rumah_olah',
+    word: 'fermentasi',
+    meaning: 'Proses pengolahan bahan alami dengan bantuan mikroba baik untuk menghasilkan cita rasa dan gizi baru.',
+    context: 'Di Rumah Olah, susu murni mengalami proses pengolahan dan fermentasi menjadi Keju Nusantara.',
+    category: 'tanaman',
+    icon: '🧀',
+    triggerType: 'station',
+    triggerKey: 'rumah_olah'
+  },
+  // 9 Wilayah Nusantara
+  {
+    id: 'v_green_valley',
+    word: 'lembah',
+    meaning: 'Tanah rendah yang luas di antara perbukitan, subur untuk bertani dan beternak.',
+    context: 'Lembah Hijau menjadi pusat kandang, lahan tanam, dan aliran sungai jernih peternakan kita.',
+    category: 'wilayah',
+    icon: '🏡',
+    triggerType: 'region',
+    triggerKey: 'green_valley'
+  },
+  {
+    id: 'v_little_village',
+    word: 'gotong royong',
+    meaning: 'Kebiasaan warga bekerja sama saling membantu demi kebaikan bersama.',
+    context: 'Warga Desa Kecil menjunjung gotong royong saat berbagi pakan dan merawat Balai Desa.',
+    category: 'wilayah',
+    icon: '🏘️',
+    triggerType: 'region',
+    triggerKey: 'little_village'
+  },
+  {
+    id: 'v_sunny_market',
+    word: 'koperasi',
+    meaning: 'Usaha bersama yang dikelola untuk kesejahteraan anggotanya melalui jual beli yang adil.',
+    context: 'Warung Koperasi di Pasar Cerah membeli hasil panen Peternak dengan bonus harga.',
+    category: 'wilayah',
+    icon: '🏪',
+    triggerType: 'region',
+    triggerKey: 'sunny_market'
+  },
+  {
+    id: 'v_windy_hill',
+    word: 'kincir angin',
+    meaning: 'Alat berbaling-baling yang digerakkan oleh hembusan angin untuk membantu pekerjaan desa.',
+    context: 'Baling-baling kincir angin di Bukit Berangin terus berputar sejuk di dekat klinik drh. Sari.',
+    category: 'wilayah',
+    icon: '🌬️',
+    triggerType: 'region',
+    triggerKey: 'windy_hill'
+  },
+  {
+    id: 'v_blue_lake',
+    word: 'mata air',
+    meaning: 'Sumber keluarnya air bersih alami dari dalam tanah atau pegunungan.',
+    context: 'Danau Biru menampung mata air jernih yang baik untuk minum ternak dan kangkung air.',
+    category: 'wilayah',
+    icon: '🌊',
+    triggerType: 'region',
+    triggerKey: 'blue_lake'
+  },
+  {
+    id: 'v_flower_garden',
+    word: 'penyerbukan',
+    meaning: 'Peristiwa jatuhnya serbuk sari pada bunga yang membantu tanaman berbuah.',
+    context: 'Kupu-kupu di Taman Bunga membantu penyerbukan sehingga berry tumbuh lebat.',
+    category: 'wilayah',
+    icon: '🌸',
+    triggerType: 'region',
+    triggerKey: 'flower_garden'
+  },
+  {
+    id: 'v_golden_forest',
+    word: 'ekosistem',
+    meaning: 'Hubungan saling bergantung antara tumbuhan, hewan, air, tanah, dan udara di suatu tempat.',
+    context: 'Hutan Emas memiliki ekosistem seimbang yang menyediakan buah liar dan rumput sehat.',
+    category: 'wilayah',
+    icon: '🍂',
+    triggerType: 'region',
+    triggerKey: 'golden_forest'
+  },
+  {
+    id: 'v_snow_valley',
+    word: 'dataran tinggi',
+    meaning: 'Wilayah tanah yang terletak jauh lebih tinggi dari permukaan laut dan berudara sejuk.',
+    context: 'Lembah Salju merupakan dataran tinggi yang tenang dengan air pegunungan yang jernih.',
+    category: 'wilayah',
+    icon: '❄️',
+    triggerType: 'region',
+    triggerKey: 'snow_valley'
+  },
+  {
+    id: 'v_harbor_town',
+    word: 'dermaga',
+    meaning: 'Struktur tempat kapal bersandar untuk menurunkan dan mengangkut barang dagangan.',
+    context: 'Di dermaga Kota Pelabuhan, barang olahan peternakan dihargai tinggi untuk pengiriman jauh.',
+    category: 'wilayah',
+    icon: '⚓',
+    triggerType: 'region',
+    triggerKey: 'harbor_town'
+  }
+];
+
+export const VOCAB_MAP = Object.fromEntries(VOCAB_CATALOG.map((v) => [v.id, v]));
+
+export const LITERACY_LETTERS = [
+  {
+    id: 'surat_pak_budi',
+    kind: 'surat',
+    kindLabel: 'Surat Warga',
+    icon: '✉️',
+    sender: 'Pak Budi (Tetua Kebun)',
+    title: 'Menjaga Tanah Tetap Subur',
+    unlockLevel: 1,
+    bodyHtml: 'Salam hangat, Peternak!<br/><br/>Pagi ini saya mengamati tanah di sebelah barat kandang ayam. Tanah yang dicangkul menjadi <mark data-vocab="gembur">gembur</mark> sehingga akar gandum dan wortel mudah menyerap air. Kalau sempat, coba kunjungi satu petak lahan dan lakukan perawatan—entah mencangkul, menanam benih, menyiram, atau memanen yang sudah siap.',
+    taskText: 'Lakukan 1 aktivitas di petak lahan 3D (olah tanah, tanam, siram, rawat, atau panen).',
+    actionType: 'farm_plot',
+    guideTarget: { type: 'plot', id: 'plot-0', label: 'Petak Lahan #1' },
+    vocab: {
+      word: 'gembur',
+      meaning: 'Tanah yang lunak, berongga, tidak keras, sehingga mudah ditembus akar dan air.',
+      context: 'Sebelum menanam benih, Peternak mencangkul lahan agar tanahnya gembur.'
+    },
+    rewardCoins: 30,
+    rewardXp: 28,
+    rewardItems: { benih_gandum: 1, pupuk_organik: 1 }
+  },
+  {
+    id: 'pengumuman_kandang',
+    kind: 'pengumuman',
+    kindLabel: 'Papan Pengumuman',
+    icon: '📌',
+    sender: 'Pengurus Lembah Hijau',
+    title: 'Jadwal Kebersihan & Sanitasi Kandang',
+    unlockLevel: 1,
+    bodyHtml: 'PENGUMUMAN MINGGUAN:<br/><br/>Untuk menjaga kenyamanan 8 spesies ternak kita, mohon jalankan <mark data-vocab="sanitasi">sanitasi</mark> ringan setiap hari. Hewan yang tubuh dan kandangnya bersih lebih jarang stres dan menghasilkan susu, telur, serta wol yang lebih baik.',
+    taskText: 'Sikat 1 hewan ternak atau bersihkan 1 area kandang di dunia 3D.',
+    actionType: 'groom_or_clean',
+    guideTarget: { type: 'animal', id: 'sapi-melati', label: 'Melati (Sapi)' },
+    vocab: {
+      word: 'sanitasi',
+      meaning: 'Usaha menjaga kebersihan lingkungan dan tubuh makhluk hidup guna mencegah penyakit.',
+      context: 'Rutin menyikat bulu domba dan membersihkan lantai kandang adalah bagian dari sanitasi.'
+    },
+    rewardCoins: 28,
+    rewardXp: 26,
+    rewardItems: { vitamin_ternak: 1 }
+  },
+  {
+    id: 'petunjuk_drh_sari',
+    kind: 'petunjuk',
+    kindLabel: 'Petunjuk Perawatan',
+    icon: '📋',
+    sender: 'drh. Sari (Klinik Bukit Berangin)',
+    title: 'Panduan Singkat Pakan & Air Aman',
+    unlockLevel: 1,
+    bodyHtml: 'Catatan singkat untuk Peternak:<br/><br/>Selalu baca label sebelum membuka karung pakan atau botol minum. Hindari bercak hijau, bau apek, dan cairan obat luar. Berikan air sumur jernih serta pakan sesuai spesies untuk menjaga keseimbangan <mark data-vocab="elektrolit">elektrolit</mark> dan energi ternak.',
+    taskText: 'Baca label lalu berikan 1 pakan atau air aman kepada salah satu ternak.',
+    actionType: 'feed_safe',
+    guideTarget: { type: 'animal', id: 'ayam-jago', label: 'Si Jago (Ayam)' },
+    vocab: {
+      word: 'elektrolit',
+      meaning: 'Mineral penting dalam cairan tubuh yang membantu otot, saraf, dan hidrasi bekerja baik.',
+      context: 'Air bersih dan oralit menjaga elektrolit ternak tetap seimbang saat cuaca panas.'
+    },
+    rewardCoins: 32,
+    rewardXp: 30,
+    rewardItems: { air_sumur: 2, dedak_segar: 1 }
+  },
+  {
+    id: 'surat_ibu_ratna',
+    kind: 'surat',
+    kindLabel: 'Surat Warga',
+    icon: '✉️',
+    sender: 'Ibu Ratna (Warung Koperasi)',
+    title: 'Peluang Olahan di Rumah Olah',
+    unlockLevel: 1,
+    bodyHtml: 'Halo Peternak!<br/><br/>Pembeli di Pasar Cerah dan Kota Pelabuhan kini sangat menyukai produk buatan desa seperti Keju Nusantara dan Kue Bolu Desa. Mengolah bahan mentah akan memberi <mark data-vocab="nilai tambah">nilai tambah</mark> sehingga keuntunganmu naik lebih besar daripada menjual bahan mentah saja.',
+    taskText: 'Mulai mengolah 1 resep atau ambil 1 hasil olahan di Rumah Olah.',
+    actionType: 'craft_item',
+    guideTarget: { type: 'station', id: 'rumah_olah', label: 'Rumah Olah' },
+    vocab: {
+      word: 'nilai tambah',
+      meaning: 'Kenaikan harga dan manfaat suatu hasil panen setelah diolah menjadi barang jadi.',
+      context: 'Mengubah susu menjadi keju memberikan nilai tambah yang besar bagi peternakan.'
+    },
+    rewardCoins: 38,
+    rewardXp: 32,
+    rewardItems: { susu_murni: 1, telur_segar: 1 }
+  },
+  {
+    id: 'pengumuman_bukit',
+    kind: 'pengumuman',
+    kindLabel: 'Papan Pengumuman',
+    icon: '📌',
+    sender: 'Pos Informasi Desa',
+    title: 'Rute Pandang Bukit Berangin',
+    unlockLevel: 2,
+    bodyHtml: 'Kabar baik bagi para Peternak!<br/><br/>Jalur menuju Bukit Pandang dan Bukit Berangin kini aman dilalui. Dari puncak bukit, kamu bisa melihat <mark data-vocab="panorama">panorama</mark> lembah dan aliran sungai sekaligus mampir menyapa Raka atau drh. Sari di pos klinik.',
+    taskText: 'Daki salah satu bukit 3D, atau sapa Raka / drh. Sari di perbukitan.',
+    actionType: 'hill_or_bukit',
+    guideTarget: { type: 'station', id: 'pos_drh', label: 'Pos drh. Sari' },
+    vocab: {
+      word: 'panorama',
+      meaning: 'Pemandangan alam yang luas dan terbuka tanpa terhalang.',
+      context: 'Panorama sawah, sungai, dan kandang terlihat sangat jelas dari puncak Bukit Pandang.'
+    },
+    rewardCoins: 42,
+    rewardXp: 36,
+    rewardItems: { buah_segar: 2 }
+  },
+  {
+    id: 'petunjuk_musim',
+    kind: 'petunjuk',
+    kindLabel: 'Petunjuk Perawatan',
+    icon: '📋',
+    sender: 'Kelompok Tani & Ternak Desa',
+    title: 'Memetik Pakan Alami di Sekitar Desa',
+    unlockLevel: 2,
+    bodyHtml: 'Tips hemat dan sehat:<br/><br/>Jangan lupa memanfaatkan <mark data-vocab="pakan alami">pakan alami</mark> bebas pestisida dari Perkebunan Hijauan di sisi timur jembatan, atau dari wilayah lain seperti Danau Biru dan Taman Bunga saat sudah terbuka. Periksa selalu kesegaran daun sebelum diberikan.',
+    taskText: 'Petik pakan segar di Perkebunan Hijauan atau sumber daya wilayah lain.',
+    actionType: 'forage_any',
+    guideTarget: { type: 'station', id: 'kebun_hijauan', label: 'Perkebunan Hijauan' },
+    vocab: {
+      word: 'pakan alami',
+      meaning: 'Makanan ternak yang dipetik langsung dari alam atau kebun organik tanpa zat kimia berbahaya.',
+      context: 'Rumput gajah dan kangkung bersih dari kebun desa merupakan contoh pakan alami.'
+    },
+    rewardCoins: 40,
+    rewardXp: 35,
+    rewardItems: { rumput_gajah: 2, jagung_pipil: 1 }
+  }
+];
+
+export const LETTER_MAP = Object.fromEntries(LITERACY_LETTERS.map((l) => [l.id, l]));
+
+export const STORY_CHAPTERS = [
+  {
+    id: 'story_lembah',
+    chapter: 1,
+    title: 'Lembah Pertama & Jembatan Kayu',
+    regionId: 'green_valley',
+    regionName: 'Lembah Hijau',
+    locationHint: 'Tepi utara jembatan dekat Sungai Lembah Hijau',
+    icon: '📜',
+    x: 13.4,
+    z: -4.4,
+    radius: 3.1,
+    excerpt: 'Catatan awal pendirian kandang di tepi sungai berair jernih.',
+    bodyHtml: 'Dahulu kala, sungai kecil di Lembah Hijau menjadi alasan utama para tetua membangun kandang pertama di sini. Aliran air yang tenang menandai tanah yang <mark data-vocab="subur">subur</mark> dan aman bagi rumput gajah. Sebuah jembatan kayu dibangun agar warga mudah menyeberang menuju kebun hijauan tanpa menginjak aliran air.',
+    vocab: {
+      word: 'subur',
+      meaning: 'Tanah yang kaya unsur hara sehingga tanaman dapat tumbuh lebat dan sehat.',
+      context: 'Di dekat sungai Lembah Hijau, tanahnya subur untuk menanam gandum dan rumput.'
+    },
+    rewardXp: 25,
+    rewardCoins: 15
+  },
+  {
+    id: 'story_bukit_pandang',
+    chapter: 2,
+    title: 'Lonceng Angin di Bukit Pandang',
+    regionId: 'green_valley',
+    regionName: 'Lembah Hijau',
+    locationHint: 'Puncak Bukit Pandang (timur laut kandang)',
+    icon: '⛰️',
+    x: 17.4,
+    z: -14.8,
+    radius: 3.1,
+    excerpt: 'Kisah tempat pengamatan ternak yang paling digemari anak-anak desa.',
+    bodyHtml: 'Setiap sore, warga dulu naik ke Bukit Pandang untuk memeriksa cuaca sebelum matahari terbenam. Dari <mark data-vocab="puncak">puncak</mark> ini, mereka bisa melihat awan gelap datang dari jauh sehingga sempat menyiapkan atap kandang dan mengajak kerbau kembali dari kubangan.',
+    vocab: {
+      word: 'puncak',
+      meaning: 'Bagian tertinggi dari sebuah bukit atau gunung.',
+      context: 'Dari puncak Bukit Pandang, Peternak dapat melihat seluruh lembah dan pergerakan awan.'
+    },
+    rewardXp: 28,
+    rewardCoins: 18
+  },
+  {
+    id: 'story_desa',
+    chapter: 3,
+    title: 'Kisah Balai Desa & Musyawarah',
+    regionId: 'little_village',
+    regionName: 'Desa Kecil',
+    locationHint: 'Halaman selatan Balai Desa di Desa Kecil',
+    icon: '🏡',
+    x: -26.2,
+    z: -1.4,
+    radius: 3.1,
+    excerpt: 'Tradisi warga saling mendengar cerita saat musim pancaroba.',
+    bodyHtml: 'Balai Desa Kecil dibangun lewat <mark data-vocab="musyawarah">musyawarah</mark> bersama antara peternak, pengrajin, dan dokter hewan. Setiap kali hujan deras atau musim kering tiba, warga duduk melingkar untuk bertukar informasi label pakan, berbagi benih cadangan, dan memastikan tidak ada kandang yang kekurangan air bersih.',
+    vocab: {
+      word: 'musyawarah',
+      meaning: 'Berbincang bersama secara tenang untuk mencari kesepakatan dan solusi terbaik.',
+      context: 'Warga mengadakan musyawarah di Balai Desa agar pengelolaan pakan tetap aman.'
+    },
+    rewardXp: 28,
+    rewardCoins: 18
+  },
+  {
+    id: 'story_pasar',
+    chapter: 4,
+    title: 'Buku Timbangan Warung Koperasi',
+    regionId: 'sunny_market',
+    regionName: 'Pasar Cerah',
+    locationHint: 'Sisi barat Warung Koperasi di Pasar Cerah',
+    icon: '🏪',
+    x: -17.4,
+    z: 24.8,
+    radius: 3.1,
+    excerpt: 'Mengapa kejujuran timbangan dan label membuat pasar dipercaya.',
+    bodyHtml: 'Nenek Ibu Ratna menyimpan buku kecil berisi catatan berat telur, susu, dan gandum setiap minggu. Ia percaya bahwa <mark data-vocab="transparansi">transparansi</mark> — menuliskan tanggal panen dan kondisi bahan apa adanya — adalah kunci kepercayaan pembeli selama bertahun-tahun.',
+    vocab: {
+      word: 'transparansi',
+      meaning: 'Sikap terbuka dan jujur dalam menyampaikan informasi tanpa menyembunyikan kekurangan.',
+      context: 'Menulis label pakan secara jelas menunjukkan transparansi kepada sesama Peternak.'
+    },
+    rewardXp: 28,
+    rewardCoins: 18
+  },
+  {
+    id: 'story_bukit_angin',
+    chapter: 5,
+    title: 'Siaran Pertama dari Bukit Berangin',
+    regionId: 'windy_hill',
+    regionName: 'Bukit Berangin',
+    locationHint: 'Dekat pos klinik di puncak Bukit Berangin',
+    icon: '🌬️',
+    x: -1.4,
+    z: -30.0,
+    radius: 3.1,
+    excerpt: 'Awal mula Radio drh. Sari mengudara ke seluruh penjuru desa.',
+    bodyHtml: 'Dulu, banyak Peternak tinggal berjauhan sehingga sulit datang ke klinik saat hujan. drh. Sari lalu memasang antena kecil dekat kincir angin agar pesan kesehatan ternak dapat disiarkan lewat <mark data-vocab="frekuensi">frekuensi</mark> radio desa. Kini semua orang bisa menyimak cara merawat ayam, sapi, dan kerbau sambil bekerja.',
+    vocab: {
+      word: 'frekuensi',
+      meaning: 'Gelombang getaran suara atau radio yang dipakai untuk mengirim siaran.',
+      context: 'Warga menyetel frekuensi Radio drh. Sari untuk menyimak tips perawatan ternak.'
+    },
+    rewardXp: 30,
+    rewardCoins: 20
+  },
+  {
+    id: 'story_danau',
+    chapter: 6,
+    title: 'Penjaga Mata Air Danau Biru',
+    regionId: 'blue_lake',
+    regionName: 'Danau Biru',
+    locationHint: 'Tepi selatan dermaga Danau Biru',
+    icon: '🌊',
+    x: 31.2,
+    z: -24.8,
+    radius: 3.1,
+    excerpt: 'Janji warga untuk tidak membuang limbah ke dekat danau.',
+    bodyHtml: 'Air Danau Biru selalu jernih karena para sesepuh menanam akar bambu dan rumput di tepiannya. Akar tersebut berfungsi sebagai penyaring alami yang mencegah <mark data-vocab="pencemaran">pencemaran</mark> lumpur maupun sisa cucian masuk ke mata air tempat kangkung segar tumbuh.',
+    vocab: {
+      word: 'pencemaran',
+      meaning: 'Masuknya kotoran atau zat berbahaya yang merusak kebersihan air, tanah, atau udara.',
+      context: 'Menjaga tepian danau bebas limbah mencegah pencemaran air minum ternak.'
+    },
+    rewardXp: 32,
+    rewardCoins: 22
+  },
+  {
+    id: 'story_taman',
+    chapter: 7,
+    title: 'Buku Sketsa Mbak Citra',
+    regionId: 'flower_garden',
+    regionName: 'Taman Bunga',
+    locationHint: 'Bukit Taman Bunga di dekat gazebo',
+    icon: '🌸',
+    x: 11.4,
+    z: 37.2,
+    radius: 3.1,
+    excerpt: 'Cara warna bunga menginspirasi kerajinan benang wol desa.',
+    bodyHtml: 'Di gazebo Taman Bunga, Mbak Citra mencatat warna kelopak bunga pada tiap musim. Ia menyadari bahwa menjaga <mark data-vocab="keanekaragaman">keanekaragaman</mark> tanaman tidak hanya membuat desa indah, tetapi juga mengundang lebah dan kupu-kupu yang menyuburkan kebun buah berry.',
+    vocab: {
+      word: 'keanekaragaman',
+      meaning: 'Keberagaman jenis makhluk hidup, tumbuhan, atau hasil alam di suatu tempat.',
+      context: 'Keanekaragaman bunga dan ternak membuat desa Nusantara terasa hidup dan lestari.'
+    },
+    rewardXp: 32,
+    rewardCoins: 22
+  },
+  {
+    id: 'story_pelabuhan',
+    chapter: 8,
+    title: 'Mercusuar & Harapan dari Dermaga',
+    regionId: 'harbor_town',
+    regionName: 'Kota Pelabuhan',
+    locationHint: 'Dekat dermaga timur Kota Pelabuhan',
+    icon: '⚓',
+    x: 44.5,
+    z: -3.6,
+    radius: 3.1,
+    excerpt: 'Bagaimana hasil olahan desa kecil menyeberang ke pulau lain.',
+    bodyHtml: 'Setiap senja, lampu <mark data-vocab="mercusuar">mercusuar</mark> menyala untuk memandu kapal pengangkut bahan makanan. Keju Nusantara, selai buah, dan benang wol dari lembah kita kini dikenal banyak kota karena selalu dikirim dalam kemasan bersih dan berlabel lengkap.',
+    vocab: {
+      word: 'mercusuar',
+      meaning: 'Menara tinggi berlampu terang di tepi laut sebagai penunjuk arah bagi kapal.',
+      context: 'Cahaya mercusuar Kota Pelabuhan membantu kapal dagang bersandar dengan aman saat malam.'
+    },
+    rewardXp: 35,
+    rewardCoins: 25
+  }
+];
+
+export const STORY_MAP = Object.fromEntries(STORY_CHAPTERS.map((s) => [s.id, s]));
+
+export const PROBLEM_SCENARIOS = [
+  {
+    id: 'prob_bebek_haus',
+    minLevel: 1,
+    tierLabel: 'Dasar (Lv.1)',
+    icon: '🦆',
+    title: 'Bebek Tampak Gelisah di Siang Terik',
+    context: 'Cuaca siang hari sangat panas dan kering. Kamu memeriksa kandang bebek sambil membaca tiga catatan singkat berikut:',
+    clues: [
+      'Palung air di sudut kandang bebek sudah hampir kosong sejak pagi.',
+      'Di dekat pagar luar ada genangan air selokan keruh berbau sabun.',
+      'Di gudang tersedia ember tertutup berisi <mark data-vocab="air jernih">air jernih</mark> dari sumur.'
+    ],
+    question: 'Langkah mana yang paling tepat untuk menyelamatkan kenyamanan dan kesehatan bebek?',
+    vocab: {
+      word: 'air jernih',
+      meaning: 'Air bersih tidak berwarna, tidak berbau, dan bebas dari busa maupun kotoran.',
+      context: 'Air jernih wajib tersedia setiap hari agar bebek bisa minum dan membersihkan paruh.'
+    },
+    choices: [
+      {
+        text: 'Mengganti isi palung dengan air sumur jernih dari ember tertutup dan memastikan tempat berteduh terbuka.',
+        isBest: true,
+        feedback: 'Keputusan sangat tepat! Air bersih dari ember tertutup aman diminum dan menurunkan suhu tubuh bebek.',
+        xp: 35,
+        coins: 22,
+        items: { air_sumur: 1, kangkung_air: 1 }
+      },
+      {
+        text: 'Mengarahkan bebek minum di genangan air selokan agar cepat selesai.',
+        isBest: false,
+        feedback: 'Hati-hati! Catatan menyebut air selokan keruh dan berbau sabun sehingga bisa meracuni bebek.',
+        xp: 8,
+        coins: 5
+      },
+      {
+        text: 'Menunggu sampai sore baru mengisi air agar tidak capek berjalan.',
+        isBest: false,
+        feedback: 'Menunda air minum saat cuaca panas bisa membuat unggas dehidrasi dan stres.',
+        xp: 10,
+        coins: 6
+      }
+    ]
+  },
+  {
+    id: 'prob_gandum_lambat',
+    minLevel: 1,
+    tierLabel: 'Dasar (Lv.1)',
+    icon: '🌾',
+    title: 'Gandum Tumbuh Lambat di Petak Barat',
+    context: 'Pak Budi meminta bantuanmu membaca keadaan petak lahan #2 yang pertumbuhannya tertinggal:',
+    clues: [
+      'Layar status petak menunjukkan ikon tanah kering dan kelembapan sangat rendah.',
+      'Di sela tunas gandum mulai muncul beberapa <mark data-vocab="gulma">gulma</mark> liar.',
+      'Di tasmu tersedia satu kantong pupuk organik dari hasil kandang kerbau.'
+    ],
+    question: 'Tindakan berurutan mana yang paling masuk akal berdasarkan petunjuk di atas?',
+    vocab: {
+      word: 'gulma',
+      meaning: 'Tumbuhan liar pengganggu yang berebut air dan unsur hara dengan tanaman utama.',
+      context: 'Membersihkan gulma membantu gandum dan wortel tumbuh jauh lebih cepat.'
+    },
+    choices: [
+      {
+        text: 'Siram petak hingga lembap, bersihkan gulma liar, lalu beri pupuk organik secukupnya.',
+        isBest: true,
+        feedback: 'Cerdas! Kelembapan pulih, gulma tidak lagi berebut gizi, dan pupuk organik mempercepat panen.',
+        xp: 35,
+        coins: 24,
+        items: { benih_gandum: 1 }
+      },
+      {
+        text: 'Membiarkan gulma tumbuh tinggi supaya gandum tidak kepanasan.',
+        isBest: false,
+        feedback: 'Gulma justru menyerap air dan nutrisi yang sangat dibutuhkan oleh tunas gandum.',
+        xp: 8,
+        coins: 5
+      },
+      {
+        text: 'Mencabut semua tunas gandum lalu membuangnya ke sungai.',
+        isBest: false,
+        feedback: 'Tunas gandum masih sehat; yang dibutuhkan adalah air, pembersihan gulma, dan pupuk.',
+        xp: 6,
+        coins: 4
+      }
+    ]
+  },
+  {
+    id: 'prob_sapi_stres',
+    minLevel: 2,
+    tierLabel: 'Menengah (Lv.2)',
+    icon: '🐄',
+    title: 'Produksi Susu Melati Menurun',
+    context: 'Melati si sapi perah masih mau makan sedikit, tetapi tidak menghasilkan susu secepat biasanya. Periksa petunjuk di sekitar kandang:',
+    clues: [
+      'Dua hari terakhir hujan lebat membuat lantai kandang agak kotor dan lembap.',
+      'Tingkat <mark data-vocab="kenyamanan">kenyamanan</mark> dan kebersihan Melati turun di bawah 50%.',
+      'Anak-anak sempat bermain terlalu berisik di dekat pagar sapi.'
+    ],
+    question: 'Apa solusi menyeluruh paling efektif untuk memulihkan Melati?',
+    vocab: {
+      word: 'kenyamanan',
+      meaning: 'Perasaan tenang, bersih, dan aman yang dirasakan ternak di lingkungan kandangnya.',
+      context: 'Kenyamanan sapi perah sangat berpengaruh pada kelancaran produksi susu murni.'
+    },
+    choices: [
+      {
+        text: 'Membersihkan kandang serta menyikat Melati, menyapa dengan suara lembut, dan memberi rumput gajah segar.',
+        isBest: true,
+        feedback: 'Analisis mantap! Kamu menangani faktor kebersihan sekaligus ketenangan suasana kandang.',
+        xp: 42,
+        coins: 30,
+        items: { rumput_gajah: 2 }
+      },
+      {
+        text: 'Memberi pakan dua kali lipat tanpa membersihkan lantai kandang yang lembap.',
+        isBest: false,
+        feedback: 'Masalah utama Melati adalah kebersihan dan rasa tenang, bukan semata porsi makan.',
+        xp: 10,
+        coins: 6
+      },
+      {
+        text: 'Memaksa Melati segera diperah sambil berteriak agar cepat selesai.',
+        isBest: false,
+        feedback: 'Suara keras justru menurunkan rasa aman sapi sehingga produksi susu makin tersendat.',
+        xp: 6,
+        coins: 4
+      }
+    ]
+  },
+  {
+    id: 'prob_olahan_pasar',
+    minLevel: 2,
+    tierLabel: 'Menengah (Lv.2)',
+    icon: '🧀',
+    title: 'Strategi Menjual Hasil Panen Minggu Ini',
+    context: 'Kamu sedang menabung koin untuk membuka wilayah Danau Biru atau meningkatkan kandang. Ibu Ratna mengirim tiga catatan harga:',
+    clues: [
+      'Susu Murni mentah bernilai 40 koin di Lembah Hijau.',
+      'Mengolah 1 Susu di Rumah Olah menjadi Keju Nusantara bernilai dasar 78 koin.',
+      'Di Pasar Cerah ada bonus <mark data-vocab="margin">margin</mark> +15% untuk semua hasil dan olahan.'
+    ],
+    question: 'Jika waktu pengolahan cukup, rencana mana yang menghasilkan koin paling optimal?',
+    vocab: {
+      word: 'margin',
+      meaning: 'Selisih keuntungan antara biaya/nilai awal bahan dan harga jual setelah diolah atau dipasarkan tepat.',
+      context: 'Menjual keju di Pasar Cerah memberi margin keuntungan lebih tinggi daripada menjual susu mentah.'
+    },
+    choices: [
+      {
+        text: 'Mengolah susu menjadi Keju Nusantara di Rumah Olah, lalu menjualnya di Pasar Cerah (+15%).',
+        isBest: true,
+        feedback: 'Tepat sekali! Menggabungkan nilai tambah pengolahan dengan bonus wilayah memaksimalkan tabungan koin.',
+        xp: 44,
+        coins: 34,
+        items: { susu_murni: 1 }
+      },
+      {
+        text: 'Menjual semua susu mentah langsung di dekat kandang dengan harga biasa.',
+        isBest: false,
+        feedback: 'Boleh saja saat terburu-buru, tetapi keuntungannya jauh lebih kecil dibanding mengolahnya dulu.',
+        xp: 14,
+        coins: 10
+      },
+      {
+        text: 'Menyimpan susu terus-menerus sampai tidak pernah dipakai atau dijual.',
+        isBest: false,
+        feedback: 'Tanpa perputaran hasil panen, koin untuk membuka wilayah dan merawat kandang tidak bertambah.',
+        xp: 8,
+        coins: 6
+      }
+    ]
+  },
+  {
+    id: 'prob_wabah_jamur',
+    minLevel: 3,
+    tierLabel: 'Lanjutan (Lv.3)',
+    icon: '🧪',
+    title: 'Menelusuri Dugaan Pakan Berjamur',
+    context: 'Setelah hujan berhari-hari, salah satu ayam terlihat lesu. Kamu menemukan tiga petunjuk di gudang pakan:',
+    clues: [
+      'Atap gudang sudut utara bocor sedikit sehingga satu karung jagung terasa lembap.',
+      'Terdapat bercak kehijauan dan bau apek yang mengarah pada <mark data-vocab="kontaminasi">kontaminasi</mark> jamur.',
+      'Karung jagung lain disimpan di rak tinggi tertutup dan masih kering beraroma harum.'
+    ],
+    question: 'Langkah penyelamatan dan pencegahan jangka panjang mana yang paling lengkap?',
+    vocab: {
+      word: 'kontaminasi',
+      meaning: 'Tercemarnya pakan, air, atau alat oleh kotoran, jamur, maupun zat berbahaya.',
+      context: 'Memisahkan karung basah mencegah kontaminasi menyebar ke pakan sehat lainnya.'
+    },
+    choices: [
+      {
+        text: 'Pisahkan ayam lesu dan siapkan penawar bila perlu, singkirkan karung lembap, lalu pindahkan stok kering menjauhi kebocoran.',
+        isBest: true,
+        feedback: 'Luar biasa teliti! Kamu melindungi hewan yang sakit sekaligus mencegah kasus serupa terulang.',
+        xp: 52,
+        coins: 40,
+        items: { penawar_racun: 1, jagung_pipil: 1 }
+      },
+      {
+        text: 'Mencampur karung basah dengan karung kering agar bercak hijaunya tidak terlalu kelihatan.',
+        isBest: false,
+        feedback: 'Sangat berbahaya! Jamur dan racunnya justru menular ke seluruh stok pakan kering.',
+        xp: 6,
+        coins: 4
+      },
+      {
+        text: 'Hanya memberi air minum tambahan tanpa membuang karung jagung yang lembap.',
+        isBest: false,
+        feedback: 'Selama sumber kontaminasi tidak disingkirkan, ternak tetap berisiko makan pakan berjamur.',
+        xp: 12,
+        coins: 8
+      }
+    ]
+  },
+  {
+    id: 'prob_cuaca_ekstrem',
+    minLevel: 3,
+    tierLabel: 'Lanjutan (Lv.3)',
+    icon: '⛈️',
+    title: 'Menghadapi Perubahan Musim & Hujan Deras',
+    context: 'Papan cuaca Desa Kecil memperingatkan peralihan ke musim dingin dan hujan deras akhir pekan ini:',
+    clues: [
+      'Tanaman di lahan terbuka otomatis terairi saat hujan, tetapi pertumbuhan musim dingin sedikit lebih lambat.',
+      'Ternak membutuhkan tempat teduh, air bersih terpisah dari selokan, dan stok pakan kering cukup.',
+      'Di Kota Pelabuhan, harga barang olahan memiliki <mark data-vocab="prioritas">prioritas</mark> permintaan tinggi (+25%).'
+    ],
+    question: 'Rencana kerja Peternak mana yang paling siap menghadapi perubahan musim tersebut?',
+    vocab: {
+      word: 'prioritas',
+      meaning: 'Hal yang didahulukan karena paling penting dan mendesak.',
+      context: 'Keselamatan ternak dan stok pakan kering selalu menjadi prioritas saat cuaca berubah.'
+    },
+    choices: [
+      {
+        text: 'Amankan stok pakan kering & tingkatkan kandang, biarkan hujan mengairi lahan, lalu olah stok hasil untuk dijual saat aman.',
+        isBest: true,
+        feedback: 'Strategi matang! Kamu menyatukan perawatan ternak, penghematan waktu saat hujan, dan kesiapan ekonomi.',
+        xp: 55,
+        coins: 42,
+        items: { vitamin_ternak: 1, dedak_segar: 1 }
+      },
+      {
+        text: 'Menyiram lahan berkali-kali di tengah hujan deras sambil membiarkan gudang pakan terbuka.',
+        isBest: false,
+        feedback: 'Air hujan sudah mengairi lahan otomatis; membiarkan gudang terbuka malah merusak pakan kering.',
+        xp: 10,
+        coins: 6
+      },
+      {
+        text: 'Mengabaikan persiapan pakan kering karena berharap hujan berhenti sendiri.',
+        isBest: false,
+        feedback: 'Perubahan musim perlu diantisipasi lebih awal supaya ternak tetap aman dan hangat.',
+        xp: 10,
+        coins: 6
+      }
+    ]
+  }
+];
+
+export const PROBLEM_MAP = Object.fromEntries(PROBLEM_SCENARIOS.map((p) => [p.id, p]));
+
 
 

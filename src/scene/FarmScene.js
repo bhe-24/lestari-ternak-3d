@@ -6,7 +6,7 @@ import {
   damp,
   dampAngle
 } from './AnimalModels.js';
-import { growthInfo, CROP_MAP, SEASONS, REGIONS, NPCS } from '../data/content.js';
+import { growthInfo, CROP_MAP, SEASONS, REGIONS, NPCS, STORY_CHAPTERS } from '../data/content.js';
 import { audio } from '../game/AudioManager.js';
 import { ZONES, NEW_PENS, FARM_PLOTS, WORKSHOP_POS, inPenRect } from './layout.js';
 import { getTerrainHeight, getTerrainSlope } from './terrain.js';
@@ -108,6 +108,7 @@ export class FarmScene {
     this.npcMeshes = new Map();
     this.npcBadges = new Map();
     this.npcSchedules = {};
+    this.storyMarkers = new Map();
     this.plotGroups = new Map();
     this.plotsStateRef = [];
     this.upgradeMeshes = new Map();
@@ -155,6 +156,7 @@ export class FarmScene {
     this._buildRings();
     this._buildPeternak();
     this._buildNpcs();
+    this._buildStoryMarkers();
     this.chunks = new WorldChunkManager(this.scene);
     this._bindEvents();
     this._updateCameraImmediate();
@@ -1151,6 +1153,83 @@ export class FarmScene {
 
   setUnlockedRegions(list = []) {
     this.unlockedRegions = new Set(list);
+    this.storyMarkers.forEach((entry) => {
+      entry.group.visible = this.unlockedRegions.has(entry.data.regionId);
+    });
+  }
+
+  _buildStoryMarkers() {
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8f8a7e, roughness: 0.88, metalness: 0.04 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x7a5130, roughness: 0.82, metalness: 0.05 });
+    const scrollMat = new THREE.MeshStandardMaterial({ color: 0xf7edd2, roughness: 0.75 });
+    const baseGeo = new THREE.CylinderGeometry(0.42, 0.5, 0.24, 6);
+    const postGeo = new THREE.BoxGeometry(0.24, 0.82, 0.24);
+    const topGeo = new THREE.BoxGeometry(0.68, 0.1, 0.52);
+    const scrollGeo = new THREE.BoxGeometry(0.48, 0.06, 0.34);
+    const orbGeo = new THREE.OctahedronGeometry(0.22, 0);
+
+    STORY_CHAPTERS.forEach((ch, idx) => {
+      const g = new THREE.Group();
+      const gy = getTerrainHeight(ch.x, ch.z);
+      g.position.set(ch.x, gy, ch.z);
+
+      const base = new THREE.Mesh(baseGeo, stoneMat);
+      base.position.y = 0.12;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      g.add(base);
+
+      const post = new THREE.Mesh(postGeo, woodMat);
+      post.position.y = 0.58;
+      post.castShadow = true;
+      g.add(post);
+
+      const lectern = new THREE.Mesh(topGeo, woodMat);
+      lectern.position.y = 1.02;
+      lectern.rotation.x = 0.35;
+      lectern.castShadow = true;
+      g.add(lectern);
+
+      const scroll = new THREE.Mesh(scrollGeo, scrollMat);
+      scroll.position.set(0, 1.08, 0.02);
+      scroll.rotation.x = 0.35;
+      g.add(scroll);
+
+      const orbMat = new THREE.MeshStandardMaterial({
+        color: 0xffd166,
+        emissive: 0xf5b700,
+        emissiveIntensity: 0.85,
+        roughness: 0.25,
+        metalness: 0.2
+      });
+      const orb = new THREE.Mesh(orbGeo, orbMat);
+      orb.position.y = 1.48;
+      orb.castShadow = false;
+      g.add(orb);
+
+      g.traverse((child) => {
+        child.userData.storyId = ch.id;
+      });
+      g.visible = this.unlockedRegions.has(ch.regionId);
+      this.scene.add(g);
+      this.storyMarkers.set(ch.id, { group: g, orb, orbMat, data: ch, phase: idx * 0.9 });
+    });
+  }
+
+  syncStories(discoveredIds = []) {
+    const found = new Set(discoveredIds || []);
+    this.storyMarkers.forEach((entry, id) => {
+      const done = found.has(id);
+      if (done) {
+        entry.orbMat.color.setHex(0x74c69d);
+        entry.orbMat.emissive.setHex(0x40916c);
+        entry.orbMat.emissiveIntensity = 0.45;
+      } else {
+        entry.orbMat.color.setHex(0xffd166);
+        entry.orbMat.emissive.setHex(0xf5b700);
+        entry.orbMat.emissiveIntensity = 0.85;
+      }
+    });
   }
 
   teleportTo(x, z) {
@@ -1398,6 +1477,12 @@ export class FarmScene {
     const st = WORLD_STATIONS.find((s) => s.id === stationId);
     if (!st) return;
     this.guidePeternakTo(st.x, st.z);
+  }
+
+  guideToStory(storyId) {
+    const entry = this.storyMarkers.get(storyId);
+    if (!entry) return;
+    this.guidePeternakTo(entry.data.x, entry.data.z + 1.4);
   }
 
   zoomBy(delta) {
@@ -1979,6 +2064,23 @@ export class FarmScene {
       }
     }
 
+    // 2b. Check 3D story exploration markers -> walk toward marker & open story reader
+    const visibleStoryGroups = [];
+    this.storyMarkers.forEach((entry) => {
+      if (entry.group.visible) visibleStoryGroups.push(entry.group);
+    });
+    if (visibleStoryGroups.length > 0) {
+      const sHits = this.raycaster.intersectObjects(visibleStoryGroups, true);
+      if (sHits.length > 0) {
+        const storyId = sHits[0].object.userData.storyId;
+        if (storyId) {
+          this.guideToStory(storyId);
+          if (this.callbacks.onSelectStory) this.callbacks.onSelectStory(storyId);
+          return;
+        }
+      }
+    }
+
     // 3. Otherwise walk directly to tapped spot on ground/hill!
     if (this.groundPlane) {
       const gHits = this.raycaster.intersectObject(this.groundPlane, false);
@@ -2053,6 +2155,7 @@ export class FarmScene {
       crouching: this.player.crouching,
       expression: this.player.exprOverride || this._charConfig.expression || 'senang',
       npcCount: this.npcMeshes.size,
+      storyMarkersCount: this.storyMarkers.size,
       zone: this.lastZoneName,
       region: this.lastRegionId,
       weather: this.envState.weather,
@@ -2598,7 +2701,21 @@ export class FarmScene {
       badge.style.transform = `translate(-50%, -100%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
     });
 
-    // 5. Proximity detection (closest among NPC, animal, farm plot, or world station)
+    // 4c. Animate 3D story exploration markers (gently bobbing glowing scroll orbs)
+    let closestStory = null;
+    let closestStoryDist = Infinity;
+    this.storyMarkers.forEach((entry, id) => {
+      if (!entry.group.visible) return;
+      entry.orb.position.y = 1.48 + Math.sin(this.elapsed * 2.6 + entry.phase) * 0.1;
+      entry.orb.rotation.y = this.elapsed * 1.1 + entry.phase;
+      const d = Math.hypot(entry.data.x - ppx, entry.data.z - ppz);
+      if (d < entry.data.radius && d < closestStoryDist) {
+        closestStoryDist = d;
+        closestStory = { type: 'story', id, data: entry.data, distance: d };
+      }
+    });
+
+    // 5. Proximity detection (closest among NPC, animal, story marker, farm plot, or world station)
     let nearby = null;
     if (!this.orbit.overviewMode) {
       let closestPlot = null;
@@ -2615,7 +2732,7 @@ export class FarmScene {
       }
       const rawStation = this.chunks.getNearbyStation(ppx, ppz);
       const stationCandidate = rawStation ? { type: 'station', id: rawStation.id, data: rawStation, distance: rawStation.distance } : null;
-      const candidates = [closestNpc, closestAnimal, closestPlot, stationCandidate].filter(Boolean);
+      const candidates = [closestNpc, closestAnimal, closestStory, closestPlot, stationCandidate].filter(Boolean);
       candidates.sort((a, b) => a.distance - b.distance);
       if (candidates.length > 0) {
         const winner = candidates[0];
@@ -2628,6 +2745,10 @@ export class FarmScene {
         } else if (winner.type === 'animal') {
           this.proximityRing.position.set(winner.pos.x, getTerrainHeight(winner.pos.x, winner.pos.z) + 0.05, winner.pos.z);
           const s = winner.radius * (1.02 + Math.sin(this.elapsed * 5) * 0.06);
+          this.proximityRing.scale.set(s, s, 1);
+        } else if (winner.type === 'story') {
+          this.proximityRing.position.set(winner.data.x, getTerrainHeight(winner.data.x, winner.data.z) + 0.05, winner.data.z);
+          const s = 1.2 + Math.sin(this.elapsed * 4.4) * 0.09;
           this.proximityRing.scale.set(s, s, 1);
         } else if (winner.type === 'plot') {
           this.proximityRing.position.set(winner.pos.x, getTerrainHeight(winner.pos.x, winner.pos.z) + 0.05, winner.pos.z);

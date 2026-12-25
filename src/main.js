@@ -94,6 +94,12 @@ function updateSocialDot() {
   dot.classList.toggle('show', hasClaimable);
 }
 
+function updateJournalDot() {
+  const dot = controlsLayer.querySelector('#journal-dot');
+  if (!dot) return;
+  dot.classList.toggle('show', engine.hasLiteracyNotification());
+}
+
 function syncNpcSchedulesToScene(force = false) {
   const phase = engine.getTimeInfo().phase;
   const key = `${phase}::${(engine.state.world?.unlockedRegions || []).length}`;
@@ -152,6 +158,7 @@ const engine = new GameEngine({
       if (selectedAnimalId) renderCareSheet();
       if (currentNearby) renderProximityBar();
       farmScene?.syncPlots(engine.state.plots);
+      farmScene?.syncStories(engine.state.literacy?.ceritaTerbuka || []);
       farmScene?.setCraftingActive((engine.state.craftingQueue || []).some((j) => !j.ready));
       farmScene?.syncEnvironment({
         dayProgress: engine.state.dayProgress,
@@ -161,6 +168,7 @@ const engine = new GameEngine({
       syncNpcSchedulesToScene();
       updateBagDot();
       updateSocialDot();
+      updateJournalDot();
       syncPauseButton();
       if (activeBagTab === 'craft') patchCraftJobsLive();
     }
@@ -212,6 +220,14 @@ const engine = new GameEngine({
   onNpcReact: (npcId, npcExpr, playerExpr) => {
     farmScene?.triggerNpcReaction(npcId, npcExpr, playerExpr);
     updateSocialDot();
+  },
+  onVocabDiscovered: (entry) => {
+    if (entry?.word) showToast(`📖 Kosakata baru: "${entry.word}"`, 'good');
+    updateJournalDot();
+  },
+  onLetterReady: (letter) => {
+    showToast(`✉️ Tugas "${letter.title}" selesai! Klaim di Jurnal (📖)`, 'good');
+    updateJournalDot();
   }
 });
 
@@ -223,6 +239,7 @@ farmScene = new FarmScene(canvas, badgeLayer, {
     audio.unlock();
     const animal = engine.state.animals.find((a) => a.id === animalId);
     if (!animal || !engine.state.started) return;
+    engine.discoverVocabByTrigger('species', animal.species);
     selectedAnimalId = animalId;
     renamingAnimalId = null;
     farmScene.selectAnimal(animalId);
@@ -234,11 +251,17 @@ farmScene = new FarmScene(canvas, badgeLayer, {
     if (!engine.state.started) return;
     openNpcDialogModal(npcId, 'talk');
   },
+  onSelectStory: (storyId) => {
+    audio.unlock();
+    if (!engine.state.started) return;
+    modals.openStoryReader(storyId, false);
+  },
   onHillClimbed: () => {
     if (engine.recordHillClimb()) {
       showToast('⛰️ Hebat! Berhasil mendaki puncak bukit! (+15 XP)', 'good');
       updateSocialDot();
     }
+    updateJournalDot();
   },
   onCrouchChange: (flag) => {
     isCrouching = !!flag;
@@ -268,16 +291,50 @@ farmScene = new FarmScene(canvas, badgeLayer, {
 });
 
 // Expose lightweight debug getter for QA/inspection
-window.__lestariStats = () => farmScene.getDebugStats();
+window.__lestariStats = () => ({
+  ...farmScene.getDebugStats(),
+  literacy: {
+    vocab: (engine.state.literacy?.kosakataDikuasai || []).length,
+    stories: (engine.state.literacy?.ceritaTerbuka || []).length,
+    lettersClaimed: Object.values(engine.state.literacy?.suratStatus || {}).filter((v) => v === 'claimed').length,
+    problems: (engine.state.literacy?.masalahSelesai || []).length,
+    contextualDialogs: engine.state.literacy?.dialogKontekstual || 0
+  }
+});
 
 modals = new ModalController(modalLayer, engine, {
   onToast: showToast,
+  onSyncDots: () => {
+    updateBagDot();
+    updateSocialDot();
+    updateJournalDot();
+  },
+  onGuideTo: (target) => {
+    if (!target) return;
+    modals.close();
+    if (target.type === 'plot') {
+      const fp = FARM_PLOTS.find((p) => p.id === target.id) || FARM_PLOTS[0];
+      if (fp) farmScene.guidePeternakTo(fp.x, fp.z + 1.05);
+    } else if (target.type === 'animal') {
+      farmScene.guideToAnimal(target.id);
+    } else if (target.type === 'station') {
+      farmScene.guideToStation(target.id);
+    } else if (target.type === 'npc') {
+      farmScene.guideToNpc(target.id);
+    } else if (target.type === 'story') {
+      farmScene.guideToStory(target.id);
+    }
+    showToast(`Berjalan menuju ${target.label || 'lokasi'}...`);
+  },
   onSyncScene: () => {
     farmScene.syncAnimals(engine.state.animals);
     farmScene.syncPlots(engine.state.plots);
     farmScene.syncUpgrades(engine.state.upgrades);
+    farmScene.syncStories(engine.state.literacy?.ceritaTerbuka || []);
     farmScene.setUnlockedRegions(engine.state.world.unlockedRegions);
     updateBagDot();
+    updateSocialDot();
+    updateJournalDot();
     renderHUD(true);
   },
   onClose: () => {
@@ -866,21 +923,51 @@ function openNpcDialogModal(npcId, initialTab = 'talk', lastReply = null) {
     const c = body.querySelector('#nd-content');
     const st = engine.getNpcState(npcId);
     const dNode = npc.dialogs[st.dialogIdx % npc.dialogs.length];
+    const isCtx = !!dNode.contextual;
     c.innerHTML = `
       ${replyText ? `<div class="feedback-box ok"><strong>${esc(npc.name)}:</strong> "${esc(replyText)}"</div>` : ''}
-      <div class="npc-dialog-bubble">
+      ${isCtx ? `
+        <div class="inv-row-top">
+          <span class="tier-pill">💬 Obrolan Kontekstual</span>
+          <button type="button" class="btn btn-soft" style="min-height:28px;padding:0 9px;font-size:11px;" id="nd-tts-btn" title="Bacakan">🔊 Bacakan</button>
+        </div>
+        ${dNode.clueText ? `<div class="clue-box" id="nd-clue-box">${dNode.clueText}</div>` : ''}
+      ` : ''}
+      <div class="npc-dialog-bubble" id="nd-bubble">
         <div style="font-size:11px;color:var(--ink-muted);margin-bottom:4px;">${esc(slot?.label || 'Bersantai')}</div>
         "${esc(dNode.prompt)}"
       </div>
+      <div id="nd-vocab-tip" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"></div>
       <div class="option-list">
         ${dNode.choices.map((ch, idx) => `<button type="button" class="option-btn" data-reply-idx="${idx}">${esc(ch.text)}</button>`).join('')}
       </div>
     `;
+    c.querySelectorAll('mark[data-vocab]').forEach((mk) => {
+      mk.addEventListener('click', () => {
+        if (dNode.vocab) {
+          engine.learnVocab(dNode.vocab.word, dNode.vocab.meaning, dNode.vocab.context || '', 'perawatan', npc.icon);
+          engine.save();
+          const tip = c.querySelector('#nd-vocab-tip');
+          if (tip) tip.innerHTML = `<span class="vocab-chip"><b>${esc(dNode.vocab.word)}</b>: ${esc(dNode.vocab.meaning)}</span>`;
+          updateJournalDot();
+        }
+        audio.play('click');
+      });
+    });
+    c.querySelector('#nd-tts-btn')?.addEventListener('click', () => {
+      const clue = c.querySelector('#nd-clue-box')?.textContent || '';
+      audio.speakIndonesian(`${clue} ${dNode.prompt}`);
+    });
     c.querySelectorAll('[data-reply-idx]').forEach((b) => {
       b.addEventListener('click', () => {
+        audio.stopSpeaking();
         const res = engine.talkToNpc(npcId, Number(b.getAttribute('data-reply-idx')));
         if (res.ok) {
-          showToast(`+${res.affinityDelta} Keakraban dengan ${npc.name}!`, 'good');
+          const msg = res.contextual && res.isBest
+            ? `✨ Jawaban tepat! +${res.affinityDelta} Keakraban & kosakata "${res.vocab?.word || ''}" tersimpan.`
+            : `+${res.affinityDelta} Keakraban dengan ${npc.name}!`;
+          showToast(msg, 'good');
+          updateJournalDot();
           refreshHeader();
           renderTalk(res.reply);
         }
@@ -1217,7 +1304,7 @@ function setupControlsLayer() {
       <button type="button" class="dock-icon-btn" id="btn-dock-shop" title="Toko, Benih & Adopsi" aria-label="Toko, Benih dan Adopsi">🏪</button>
       <button type="button" class="dock-icon-btn primary" id="btn-dock-social" title="Warga Desa & Misi Sosial" aria-label="Warga Desa dan Misi Sosial">👥<span class="dock-dot" id="social-dot"></span></button>
       <button type="button" class="dock-icon-btn" id="btn-dock-mg" title="Arena Mini-Game" aria-label="Arena Mini-Game">🎮</button>
-      <button type="button" class="dock-icon-btn" id="btn-dock-journal" title="Jurnal & Level Psikologi" aria-label="Jurnal dan Level Psikologi">📖</button>
+      <button type="button" class="dock-icon-btn" id="btn-dock-journal" title="Jurnal Literasi Peternak" aria-label="Jurnal Literasi Peternak">📖<span class="dock-dot" id="journal-dot"></span></button>
       <button type="button" class="dock-icon-btn" id="btn-dock-char" title="Kustomisasi Karakter" aria-label="Kustomisasi Karakter">🎨</button>
       <button type="button" class="dock-icon-btn" id="btn-dock-run" title="Mode Lari" aria-label="Mode Lari">🏃</button>
       <button type="button" class="dock-icon-btn" id="btn-dock-crouch" title="Membungkuk (C)" aria-label="Membungkuk">🙇</button>
@@ -1232,7 +1319,7 @@ function setupControlsLayer() {
   controlsLayer.querySelector('#btn-dock-shop').addEventListener('click', () => { audio.play('click'); modals.openShop(); });
   controlsLayer.querySelector('#btn-dock-social').addEventListener('click', () => { audio.play('click'); openSocialModal('npcs'); });
   controlsLayer.querySelector('#btn-dock-mg').addEventListener('click', () => { audio.play('click'); modals.openMiniGameHub(); });
-  controlsLayer.querySelector('#btn-dock-journal').addEventListener('click', () => { audio.play('click'); modals.openPsychJournal(); });
+  controlsLayer.querySelector('#btn-dock-journal').addEventListener('click', () => { audio.play('click'); modals.openLiteracyJournal('progres'); });
   controlsLayer.querySelector('#btn-dock-char').addEventListener('click', () => { audio.play('click'); openCharacterCustomizer(); });
 
   const runBtn = controlsLayer.querySelector('#btn-dock-run');
@@ -1265,6 +1352,7 @@ function setupControlsLayer() {
   });
   updateBagDot();
   updateSocialDot();
+  updateJournalDot();
   syncCrouchButton();
   syncPauseButton();
 
@@ -1524,11 +1612,40 @@ function renderProximityBar(force = false) {
     return;
   }
 
+  if (currentNearby.type === 'story') {
+    const ch = currentNearby.data;
+    const found = engine.isStoryDiscovered(ch.id);
+    const sig = `story::${ch.id}::${found ? 1 : 0}`;
+    if (!force && sig === lastProxSig && proximityLayer.querySelector('#prox-card')) return;
+    lastProxSig = sig;
+    proximityLayer.innerHTML = `
+      <div class="proximity-bar" id="prox-card">
+        <div class="prox-head">
+          <strong>${ch.icon} Bab ${ch.chapter}: ${esc(ch.title)}</strong>
+          <span>${esc(ch.regionName)}${found ? ' • Sudah Dibuka' : ' • Cerita Baru!'}</span>
+        </div>
+        <div class="prox-actions">
+          <button type="button" class="btn ${found ? 'btn-primary' : 'btn-amber'}" id="prox-story-read">📖 ${found ? 'Baca Ulang' : 'Baca Cerita'}</button>
+        </div>
+      </div>
+    `;
+    proximityLayer.querySelector('#prox-story-read').addEventListener('click', () => {
+      audio.play('click');
+      modals.openStoryReader(ch.id, false);
+    });
+    return;
+  }
+
   if (currentNearby.type === 'station') {
     const st = currentNearby.data;
     const sig = `station::${st.id}`;
     if (!force && sig === lastProxSig && proximityLayer.querySelector('#prox-card')) return;
     lastProxSig = sig;
+    const extraBtns = st.id === 'papan_literasi'
+      ? `<button type="button" class="btn btn-soft" id="prox-st-surat">✉️ Surat</button><button type="button" class="btn btn-amber" id="prox-st-problem">🧩 Kasus</button>`
+      : (st.id === 'balai_desa' || st.id === 'pos_drh')
+        ? `<button type="button" class="btn btn-soft" id="prox-st-surat">✉️ Surat</button>`
+        : '';
     proximityLayer.innerHTML = `
       <div class="proximity-bar" id="prox-card">
         <div class="prox-head">
@@ -1537,9 +1654,18 @@ function renderProximityBar(force = false) {
         </div>
         <div class="prox-actions">
           <button type="button" class="btn btn-primary" id="prox-station-act">${st.icon} ${esc(st.actionLabel)}</button>
+          ${extraBtns}
         </div>
       </div>
     `;
+    proximityLayer.querySelector('#prox-st-surat')?.addEventListener('click', () => {
+      audio.play('click');
+      modals.openLiteracyJournal('surat');
+    });
+    proximityLayer.querySelector('#prox-st-problem')?.addEventListener('click', () => {
+      audio.play('click');
+      modals.openProblemSolving();
+    });
     proximityLayer.querySelector('#prox-station-act').addEventListener('click', () => {
       audio.play('click');
       if (st.id === 'papan_literasi') modals.openFeedSort();
@@ -1572,14 +1698,18 @@ function enterGameplay() {
   farmScene.syncAnimals(engine.state.animals);
   farmScene.syncPlots(engine.state.plots);
   farmScene.syncUpgrades(engine.state.upgrades);
+  farmScene.syncStories(engine.state.literacy?.ceritaTerbuka || []);
   farmScene.setCraftingActive((engine.state.craftingQueue || []).some((j) => !j.ready));
   farmScene.syncEnvironment({
     dayProgress: engine.state.dayProgress,
     weather: engine.state.world.weather,
     season: engine.getSeasonInfo().key
   });
+  engine.discoverVocabByTrigger('region', currentRegionId);
   audio.setWeatherAudio(engine.state.world.weather);
   updateBagDot();
+  updateSocialDot();
+  updateJournalDot();
   renderHUD(true);
   renderProximityBar(true);
 }
@@ -1662,7 +1792,7 @@ function renderHUD(force = false) {
   hudLayer.innerHTML = `
     <div class="hud-top">
       <div class="hud-bar" role="status" aria-label="Ringkasan status peternakan">
-        <button type="button" class="hud-chip" id="hud-lvl-pill" title="Level & Jurnal">⭐${s.level}</button>
+        <button type="button" class="hud-chip" id="hud-lvl-pill" title="Level & Jurnal Literasi">⭐${s.level}</button>
         <span class="hud-sep">|</span>
         <span class="hud-chip" title="Koin">🪙${s.coins}</span>
         <span class="hud-sep">|</span>
@@ -1987,6 +2117,7 @@ farmScene.setUnlockedRegions(engine.state.world.unlockedRegions);
 farmScene.syncAnimals(engine.state.animals);
 farmScene.syncPlots(engine.state.plots);
 farmScene.syncUpgrades(engine.state.upgrades);
+farmScene.syncStories(engine.state.literacy?.ceritaTerbuka || []);
 farmScene.setCraftingActive((engine.state.craftingQueue || []).some((j) => !j.ready));
 farmScene.applyQualitySettings(engine.state.settings);
 farmScene.syncEnvironment({
@@ -2002,4 +2133,5 @@ syncNpcSchedulesToScene(true);
 renderTitleScreen();
 updateBagDot();
 updateSocialDot();
+updateJournalDot();
 
