@@ -1,0 +1,691 @@
+// Bank konten Bahasa Indonesia, Tingkatan Psikologi, Pakan, dan Mini-Game Lestari Ternak 3D
+
+export const SPECIES_INFO = {
+  ayam: {
+    label: 'Ayam',
+    icon: '🐓',
+    produceName: 'Telur Segar',
+    produceValue: 22,
+    careTip: 'Ayam menyukai dedak dan jagung kering bersih. Waspadai biji berjamur aflatoksin!'
+  },
+  sapi: {
+    label: 'Sapi',
+    icon: '🐄',
+    produceName: 'Susu Murni',
+    produceValue: 40,
+    careTip: 'Sapi memerlukan rumput gajah segar, air sumur jernih, serta suasana kandang yang tenang.'
+  },
+  kerbau: {
+    label: 'Kerbau',
+    icon: '🐃',
+    produceName: 'Pupuk Organik & Tenaga Bajak',
+    produceValue: 48,
+    careTip: 'Kerbau butuh berkubang agar suhu tubuh stabil dan tidak mudah stres atau kepanasan.'
+  }
+};
+
+export const LEVELS = [
+  {
+    level: 1,
+    xpRequired: 0,
+    title: 'Peternak Pemula',
+    psychStage: 'Tahap Pengenalan & Kepekaan',
+    badge: '🌱',
+    description: 'Belajar mengenali sinyal lapar, haus, dan bahasa tubuh dasar Ayam, Sapi, serta Kerbau.'
+  },
+  {
+    level: 2,
+    xpRequired: 120,
+    title: 'Peternak Teliti',
+    psychStage: 'Tahap Ketelitian & Literasi Dasar',
+    badge: '📖',
+    description: 'Membaca label pakan dan aturan obat dengan saksama untuk mencegah keracunan ternak.'
+  },
+  {
+    level: 3,
+    xpRequired: 280,
+    title: 'Peternak Empatis',
+    psychStage: 'Tahap Empati & Komunikasi',
+    badge: '💚',
+    description: 'Memahami emosi ternak saat stres, menyimak nasihat dokter hewan, dan merawat dengan lembut.'
+  },
+  {
+    level: 4,
+    xpRequired: 480,
+    title: 'Peternak Bijaksana',
+    psychStage: 'Tahap Pengambilan Keputusan Kritis',
+    badge: '🧠',
+    description: 'Tenang saat kondisi darurat, mampu menganalisis penyebab keracunan, dan memilih solusi tepat.'
+  },
+  {
+    level: 5,
+    xpRequired: 740,
+    title: 'Maestro Peternak Nusantara',
+    psychStage: 'Tahap Kematangan Psikologi & Literasi Tinggi',
+    badge: '🏆',
+    description: 'Teladan peternak yang menyatukan kasih sayang, ketelitian membaca, dan kecakapan menyimak.'
+  }
+];
+
+export const INITIAL_ANIMALS = [
+  {
+    id: 'ayam-jago',
+    name: 'Si Jago',
+    species: 'ayam',
+    variant: 'merah',
+    breed: 'Ayam Kampung',
+    homeOffset: { x: -2.0, z: 1.4 },
+    personality: 'Berani & lincah'
+  },
+  {
+    id: 'ayam-putih',
+    name: 'Si Putih',
+    species: 'ayam',
+    variant: 'putih',
+    breed: 'Ayam Petelur',
+    homeOffset: { x: 1.9, z: -1.4 },
+    personality: 'Lembut & suka ketenangan'
+  },
+  {
+    id: 'sapi-melati',
+    name: 'Melati',
+    species: 'sapi',
+    variant: 'perah',
+    breed: 'Sapi Perah',
+    homeOffset: { x: -0.4, z: 0.2 },
+    personality: 'Setia & sensitif suara keras'
+  },
+  {
+    id: 'kerbau-bima',
+    name: 'Bima',
+    species: 'kerbau',
+    variant: 'lumpur',
+    breed: 'Kerbau Lumpur',
+    homeOffset: { x: -1.1, z: 0.9 },
+    personality: 'Tangguh & senang air sejuk'
+  }
+];
+
+export const ADOPTABLE_ANIMALS = [
+  { id: 'ayam-kuning', name: 'Si Kuning', species: 'ayam', variant: 'kuning', breed: 'Ayam Kedu Kuning', cost: 45, unlockLevel: 1, personality: 'Ceria & penasaran' },
+  { id: 'sapi-bintang', name: 'Bintang', species: 'sapi', variant: 'bali', breed: 'Sapi Bali', cost: 110, unlockLevel: 2, personality: 'Kuat & ramah' },
+  { id: 'kerbau-gagah', name: 'Gagah', species: 'kerbau', variant: 'gagah', breed: 'Kerbau Rawa', cost: 140, unlockLevel: 3, personality: 'Tenang & berwibawa' }
+];
+
+// Items with explicit Bahasa Indonesia labels so reading carefully prevents poisoning!
+export const ITEMS = [
+  {
+    id: 'dedak_segar',
+    name: 'Dedak Padi Segar',
+    category: 'pakan',
+    icon: '🌾',
+    species: ['ayam', 'sapi', 'kerbau'],
+    cost: 10,
+    isToxic: false,
+    labelText: 'LABEL: Dedak padi halus, kering, aroma harum alami. Simpan di tempat teduh. Kedaluwarsa: 6 bulan lagi.',
+    effects: { hunger: 32, health: 4, calmness: 6 }
+  },
+  {
+    id: 'jagung_pipil',
+    name: 'Jagung Pipil Kering',
+    category: 'pakan',
+    icon: '🌽',
+    species: ['ayam'],
+    cost: 12,
+    isToxic: false,
+    labelText: 'LABEL: Jagung pipil pilihan kadar air 12%. Bebas jamur, cocok untuk energi Ayam Kampung dan Petelur.',
+    effects: { hunger: 38, health: 5, calmness: 5 }
+  },
+  {
+    id: 'rumput_gajah',
+    name: 'Rumput Gajah Muda',
+    category: 'pakan',
+    icon: '🌿',
+    species: ['sapi', 'kerbau'],
+    cost: 14,
+    isToxic: false,
+    labelText: 'LABEL: Hijauan segar dipotong pagi hari dari kebun bebas pestisida. Tinggi serat untuk Sapi dan Kerbau.',
+    effects: { hunger: 38, health: 6, calmness: 8 }
+  },
+  {
+    id: 'jerami_fermentasi',
+    name: 'Jerami Fermentasi Bersih',
+    category: 'pakan',
+    icon: '🧺',
+    species: ['sapi', 'kerbau'],
+    cost: 16,
+    isToxic: false,
+    labelText: 'LABEL: Jerami olahan bersih beraroma asam manis segar. Tidak berlendir dan aman untuk pencernaan ruminansia.',
+    effects: { hunger: 42, health: 5, calmness: 6 }
+  },
+  {
+    id: 'air_sumur',
+    name: 'Air Sumur Jernih',
+    category: 'minum',
+    icon: '💧',
+    species: ['ayam', 'sapi', 'kerbau'],
+    cost: 6,
+    isToxic: false,
+    labelText: 'LABEL: Air bersih tak berbau, jernih, suhu sejuk alami. Wajib tersedia setiap hari.',
+    effects: { hydration: 45, calmness: 8, health: 3 }
+  },
+  {
+    id: 'vitamin_ternak',
+    name: 'Vitamin Ternak Lengkap',
+    category: 'obat',
+    icon: '💊',
+    species: ['ayam', 'sapi', 'kerbau'],
+    cost: 24,
+    isToxic: false,
+    labelText: 'LABEL: Suplemen elektrolit & vitamin B kompleks. Dosis sesuai takaran untuk menjaga daya tahan tubuh.',
+    effects: { health: 26, calmness: 10, hydration: 10 }
+  },
+  {
+    id: 'penawar_racun',
+    name: 'Arang Aktif & Oralit',
+    category: 'penawar',
+    icon: '🧪',
+    species: ['ayam', 'sapi', 'kerbau'],
+    cost: 28,
+    isToxic: false,
+    curesPoison: true,
+    labelText: 'LABEL: Penawar racun darurat (karbon aktif & cairan elektrolit). Mengikat zat toksik di lambung ternak.',
+    effects: { health: 30, hydration: 22, calmness: 15 }
+  },
+  // Trap / toxic items (detectable by reading the Indonesian label!)
+  {
+    id: 'jagung_berjamur',
+    name: 'Jagung Karung Lama',
+    category: 'pakan',
+    icon: '🍄',
+    species: ['ayam', 'sapi', 'kerbau'],
+    cost: 4,
+    isToxic: true,
+    poisonReason: 'Mengandung jamur aflatoksin berbahaya (bercak hijau & bau apek)! Merusak hati ternak.',
+    labelText: 'LABEL: Diskon murah! Terlihat bercak hijau abu-abu dan berbau apek lembap. Sebagian biji menggumpal.'
+  },
+  {
+    id: 'rumput_pestisida',
+    name: 'Rumput Pinggir Kebun',
+    category: 'pakan',
+    icon: '⚠️',
+    species: ['sapi', 'kerbau'],
+    cost: 5,
+    isToxic: true,
+    poisonReason: 'Baru disemprot pestisida kimia kurang dari 2 jam lalu! Menyebabkan kejang dan keracunan akut.',
+    labelText: 'LABEL: Catatan lapangan — lahan ini BARU SAJA disemprot obat pembasmi hama pagi ini. Bau menyengat.'
+  },
+  {
+    id: 'daun_singkong_mentah',
+    name: 'Daun Singkong Mentah',
+    category: 'pakan',
+    icon: '🍃',
+    species: ['sapi', 'kerbau', 'ayam'],
+    cost: 5,
+    isToxic: true,
+    poisonReason: 'Mengandung asam sianida (HCN) tinggi karena belum dilayukan atau direbus terlebih dahulu!',
+    labelText: 'LABEL: Baru dipetik segar dari kebun, BELUM dilayukan maupun dikeringkan. Getah masih banyak.'
+  },
+  {
+    id: 'air_limbah',
+    name: 'Air Genangan Selokan',
+    category: 'minum',
+    icon: '🫧',
+    species: ['ayam', 'sapi', 'kerbau'],
+    cost: 2,
+    isToxic: true,
+    poisonReason: 'Tercemar deterjen dan bakteri patogen berbahaya dari saluran limbah!',
+    labelText: 'LABEL: Air tampak keruh kecokelatan, berbusa tipis, dan tercium bau sabun bekas cucian.'
+  },
+  {
+    id: 'salep_luar',
+    name: 'Cairan Obat Luka Luar',
+    category: 'obat',
+    icon: '🧴',
+    species: ['ayam', 'sapi', 'kerbau'],
+    cost: 15,
+    isToxic: true,
+    poisonReason: 'Obat antiseptik luar TIDAK BOLEH diminumkan! Menyebabkan iritasi dan keracunan saluran cerna.',
+    labelText: 'PERINGATAN: HANYA UNTUK PEMAKAIAN LUAR! Jauhkan dari mulut, pakan, dan air minum ternak.'
+  }
+];
+
+export const ITEM_MAP = Object.fromEntries(ITEMS.map((it) => [it.id, it]));
+
+// Mini-Game 1: Pilah Pakan Cerdas (Membaca Literasi)
+export const FEED_SORT_CARDS = [
+  {
+    id: 's1',
+    title: 'Jagung Pipil Kering Bersertifikat',
+    label: 'Kadar air 12%, butiran kuning cerah, disimpan di gudang kering dan berventilasi baik.',
+    safe: true,
+    vocab: 'ventilasi',
+    vocabMeaning: 'Pertukaran udara agar ruangan tidak lembap.',
+    explain: 'Benar! Kadar air rendah dan ventilasi mencegah tumbuhnya jamur berbahaya.'
+  },
+  {
+    id: 's2',
+    title: 'Dedak Karung Basah Bercak Hijau',
+    label: 'Karung bocor terkena hujan. Terdapat gumpalan berwarna hijau dan aroma apek menyengat.',
+    safe: false,
+    vocab: 'aflatoksin',
+    vocabMeaning: 'Racun alami dari jamur yang dapat mematikan ternak.',
+    explain: 'Tepat! Gumpalan hijau berbau apek menandakan jamur aflatoksin beracun.'
+  },
+  {
+    id: 's3',
+    title: 'Rumput Gajah Segar Pagi Hari',
+    label: 'Dipanen dari padang hijauan organik, tidak disemprot bahan kimia, dicuci dari debu.',
+    safe: true,
+    vocab: 'hijauan',
+    vocabMeaning: 'Tanaman pakan ternak seperti rumput dan daun-daunan aman.',
+    explain: 'Bagus! Rumput organik bersih sangat menyehatkan lambung Sapi dan Kerbau.'
+  },
+  {
+    id: 's4',
+    title: 'Cairan Desinfektan Kandang',
+    label: 'Peringatan pada botol: "Beracun bila tertelan. Gunakan hanya untuk menyemprot lantai kandang."',
+    safe: false,
+    vocab: 'desinfektan',
+    vocabMeaning: 'Bahan kimia pembasmi kuman di benda mati atau lantai.',
+    explain: 'Cermat sekali! Desinfektan hanya untuk lantai kandang, bukan pakan atau minuman.'
+  },
+  {
+    id: 's5',
+    title: 'Daun Singkong Segar Belum Dilayukan',
+    label: 'Baru dipetik langsung dari pohon 10 menit lalu. Tidak melewati proses penjemuran.',
+    safe: false,
+    vocab: 'sianida',
+    vocabMeaning: 'Zat racun alami berbahaya yang ada di daun singkong mentah.',
+    explain: 'Betul! Daun singkong wajib dilayukan dulu agar kadar sianidanya hilang.'
+  },
+  {
+    id: 's6',
+    title: 'Jerami Fermentasi Aroma Harum',
+    label: 'Warna cokelat keemasan, tekstur lembut, tidak berlendir, dan beraroma asam manis segar.',
+    safe: true,
+    vocab: 'fermentasi',
+    vocabMeaning: 'Pengolahan pakan dengan bantuan mikroba baik agar lebih bergizi.',
+    explain: 'Hebat! Fermentasi yang berhasil berbau harum asam manis, bukan busuk.'
+  },
+  {
+    id: 's7',
+    title: 'Air Sumur Jernih & Tidak Berbau',
+    label: 'Diambil dari bak penampungan tertutup, bebas lumut pekat, dan diganti rutin setiap pagi.',
+    safe: true,
+    vocab: 'hidrasi',
+    vocabMeaning: 'Keseimbangan cairan di dalam tubuh makhluk hidup.',
+    explain: 'Benar! Air bersih menjaga hidrasi dan suhu tubuh ternak.'
+  },
+  {
+    id: 's8',
+    title: 'Rumput Pinggir Lahan Pestisida',
+    label: 'Terdapat papan peringatan kecil: "Lahan baru disemprot herbisida 1 jam yang lalu."',
+    safe: false,
+    vocab: 'herbisida',
+    vocabMeaning: 'Bahan kimia pembasmi gulma/rumput liar yang beracun bagi ternak.',
+    explain: 'Tepat! Rumput yang terkena herbisida bisa menyebabkan keracunan mematikan.'
+  },
+  {
+    id: 's9',
+    title: 'Vitamin B Kompleks Kadar Sesuai',
+    label: 'Kemasan tersegel rapat, kedaluwarsa masih 10 bulan lagi, aturan pakai tertulis jelas.',
+    safe: true,
+    vocab: 'segel',
+    vocabMeaning: 'Penutup rapat pengaman agar isi kemasan tidak tercemar.',
+    explain: 'Cerdas! Memeriksa segel dan tanggal kedaluwarsa adalah ciri Peternak Teliti.'
+  },
+  {
+    id: 's10',
+    title: 'Sisa Makanan Basi Berlendir',
+    label: 'Disimpan di ember terbuka selama 3 hari, muncul buih putih dan lalat mengerumuni.',
+    safe: false,
+    vocab: 'kontaminasi',
+    vocabMeaning: 'Tercemarnya pakan atau air oleh kotoran, racun, atau bakteri.',
+    explain: 'Bagus! Makanan basi berlendir membawa bakteri yang mengancam nyawa ternak.'
+  },
+  {
+    id: 's11',
+    title: 'Arang Aktif & Oralit Ternak',
+    label: 'Disimpan di kotak P3K kandang. Digunakan sebagai pertolongan pertama saat keracunan.',
+    safe: true,
+    vocab: 'antidot',
+    vocabMeaning: 'Penawar atau penetral racun di dalam tubuh.',
+    explain: 'Betul! Arang aktif berperan sebagai antidot untuk menyerap racun.'
+  },
+  {
+    id: 's12',
+    title: 'Botol Tanpa Label dari Gudang Lama',
+    label: 'Cairan keruh tidak dikenal, tidak ada nama obat, tidak ada tanggal kedaluwarsa.',
+    safe: false,
+    vocab: 'kedaluwarsa',
+    vocabMeaning: 'Batas waktu aman suatu bahan boleh digunakan atau dikonsumsi.',
+    explain: 'Sangat tepat! Jangan pernah memberikan bahan tanpa label jelas kepada ternak.'
+  }
+];
+
+// Mini-Game 2: Radio drh. Sari (Mendengarkan / Menyimak Bahasa Indonesia)
+export const LISTENING_EPISODES = [
+  {
+    id: 'l1',
+    title: 'Episode 1: Mengenali Keracunan Pakan pada Ayam',
+    speaker: 'drh. Sari (Dokter Hewan Desa)',
+    audioText: 'Halo Peternak hebat! Jika ayam tiba-tiba sempoyongan, jengger tampak pucat, dan di sekitar paruh ada buih, segera periksa apakah ia memakan jagung berjamur. Pisahkan ayam ke kandang karantina yang tenang, lalu berikan arang aktif dicampur air bersih.',
+    question: 'Apa tindakan pertama yang paling tepat menurut drh. Sari saat ayam terlihat sempoyongan dan berbuih?',
+    options: [
+      'Memisahkan ayam ke kandang karantina yang tenang dan memeriksa sumber pakan',
+      'Menyuruh ayam berlari agar racun keluar lewat keringat',
+      'Memberikan tambahan jagung dari karung yang sama'
+    ],
+    correct: 0,
+    vocab: 'karantina',
+    vocabMeaning: 'Pemisahan sementara ternak sakit agar aman dan tidak menulari yang lain.'
+  },
+  {
+    id: 'l2',
+    title: 'Episode 2: Psikologi Tenang untuk Sapi Perah',
+    speaker: 'drh. Sari (Dokter Hewan Desa)',
+    audioText: 'Tahukah Peternak? Sapi perah sangat peka terhadap suara keras dan bentakan. Bila sapi merasa takut atau stres, nafsu makannya menurun dan produksi susu berkurang drastis. Sapalah sapi dengan suara lembut sebelum memerah.',
+    question: 'Mengapa Peternak dianjurkan menyapa sapi dengan suara lembut?',
+    options: [
+      'Agar sapi tidak merasa takut atau stres sehingga mau makan dan menghasilkan susu baik',
+      'Agar sapi cepat tertidur sepanjang hari',
+      'Agar kandang sapi tidak perlu dibersihkan'
+    ],
+    correct: 0,
+    vocab: 'empati',
+    vocabMeaning: 'Kemampuan memahami dan merasakan kondisi perasaan makhluk lain.'
+  },
+  {
+    id: 'l3',
+    title: 'Episode 3: Rahasia Sehat Kerbau Lumpur',
+    speaker: 'drh. Sari (Dokter Hewan Desa)',
+    audioText: 'Kerbau memiliki sedikit kelenjar keringat, sehingga di siang hari yang terik ia wajib berkubang di air atau lumpur bersih. Jangan membiarkan kerbau kepanasan tanpa tempat berteduh karena dapat memicu kelelahan panas dan emosi gelisah.',
+    question: 'Apa alasan utama kerbau perlu berkubang saat cuaca terik?',
+    options: [
+      'Karena kelenjar keringat kerbau sedikit, sehingga berkubang membantu menurunkan suhu tubuh',
+      'Supaya kerbau tidak pernah minum air sumur',
+      'Agar tanduk kerbau berubah menjadi putih'
+    ],
+    correct: 0,
+    vocab: 'kubangan',
+    vocabMeaning: 'Cekungan berisi air atau lumpur tempat kerbau mendinginkan tubuh.'
+  },
+  {
+    id: 'l4',
+    title: 'Episode 4: Bahaya Daun Singkong Mentah',
+    speaker: 'drh. Sari (Dokter Hewan Desa)',
+    audioText: 'Sering kali peternak terburu-buru memberikan daun singkong yang baru dipetik. Padahal daun singkong mentah menyimpan zat racun sianida. Cara amannya adalah melayukan daun di bawah sinar matahari selama satu hari sebelum diberikan.',
+    question: 'Bagaimana cara aman mengolah daun singkong sebelum diberikan kepada sapi atau kerbau?',
+    options: [
+      'Dilayukan di bawah sinar matahari selama satu hari',
+      'Diberikan langsung saat getahnya masih menetes',
+      'Direndam di air selokan agar lunak'
+    ],
+    correct: 0,
+    vocab: 'melayukan',
+    vocabMeaning: 'Membiarkan daun diangin-anginkan/dijemur agar kadar air dan racun alaminya berkurang.'
+  },
+  {
+    id: 'l5',
+    title: 'Episode 5: Membaca Peringatan Obat',
+    speaker: 'drh. Sari (Dokter Hewan Desa)',
+    audioText: 'Ingat selalu aturan emas di kotak obat kandang: baca kalimat peringatan sebelum membuka tutup botol. Obat luka luar berlabel merah hanya dioleskan pada kulit, bukan dicampurkan ke dalam air minum ternak.',
+    question: 'Apa risiko jika obat luka luar dicampurkan ke air minum ternak?',
+    options: [
+      'Dapat menyebabkan keracunan saluran cerna yang membahayakan nyawa',
+      'Membuat air minum menjadi terasa lebih manis',
+      'Tidak ada risiko apa pun sama sekali'
+    ],
+    correct: 0,
+    vocab: 'saluran cerna',
+    vocabMeaning: 'Organ tubuh yang mengolah makanan dan minuman seperti lambung dan usus.'
+  },
+  {
+    id: 'l6',
+    title: 'Episode 6: Mengelola Emosi Saat Ternak Sakit',
+    speaker: 'drh. Sari (Dokter Hewan Desa)',
+    audioText: 'Ketika melihat hewan kesayangan sakit atau keracunan, rasa panik adalah hal yang wajar. Namun Peternak yang matang psikologinya akan menarik napas dalam tiga kali, membaca gejala dengan jernih, lalu mengambil langkah penyelamatan satu per satu.',
+    question: 'Langkah pengendalian diri apa yang disarankan saat menghadapi kondisi darurat di kandang?',
+    options: [
+      'Menarik napas dalam, membaca gejala dengan jernih, lalu bertindak bertahap',
+      'Panik dan segera pergi meninggalkan kandang',
+      'Memberi semua obat secara bersamaan tanpa membaca aturan'
+    ],
+    correct: 0,
+    vocab: 'regulasi emosi',
+    vocabMeaning: 'Kemampuan menenangkan dan mengendalikan perasaan diri saat menghadapi tekanan.'
+  }
+];
+
+// Mini-Game 3: Cerita & Dilema Psikologi Peternak
+export const PSYCH_DILEMMAS = [
+  {
+    id: 'd1',
+    title: 'Hujan Deras & Si Putih yang Cemas',
+    story: 'Malam itu petir menggelegar di atas kandang. Si Putih, ayam petelur yang lembut, tampak gemetar di pojok dan menolak makan karena <mark data-vocab="stres">stres</mark>. Sebagai Peternak, apa langkahmu?',
+    vocab: { stres: 'Tekanan psikologis atau rasa takut yang mengganggu kesehatan fisik.' },
+    choices: [
+      {
+        text: 'Menghampirinya dengan tenang, berbicara pelan, memastikan atap tidak bocor, dan menyalakan lampu hangat.',
+        feedback: 'Luar biasa! Kehadiranmu yang tenang memulihkan rasa aman Si Putih.',
+        delta: { empati: 12, regulasiEmosi: 8, keputusan: 6 },
+        xp: 35
+      },
+      {
+        text: 'Membentaknya agar tidak berisik lalu menutup pintu rapat-rapat.',
+        feedback: 'Suara keras justru memperburuk rasa takut dan bisa membuat ayam berhenti bertelur.',
+        delta: { empati: -6, regulasiEmosi: -8, keputusan: -4 },
+        xp: 10
+      },
+      {
+        text: 'Membiarkannya saja sampai besok pagi karena hujan merepotkan.',
+        feedback: 'Mengabaikan rasa cemas ternak dapat menurunkan daya tahan tubuhnya.',
+        delta: { empati: -3, ketelitian: -4 },
+        xp: 12
+      }
+    ]
+  },
+  {
+    id: 'd2',
+    title: 'Tawaran Pakan Murah dari Pedagang Keliling',
+    story: 'Seorang pedagang menawarkan 3 karung jagung sangat murah. Namun kamu melihat tulisan samar dan bercak hijau akibat <mark data-vocab="kelembapan">kelembapan</mark> di sudut karung.',
+    vocab: { kelembapan: 'Kondisi udara atau benda yang basah sehingga memicu jamur tumbuh.' },
+    choices: [
+      {
+        text: 'Menolak dengan sopan, menjelaskan risiko jamur aflatoksin, dan memilih pakan kering bersertifikat.',
+        feedback: 'Keputusan sangat teliti! Kamu melindungi seluruh ayam dan sapi dari risiko keracunan.',
+        delta: { ketelitian: 14, keputusan: 10, empati: 4 },
+        xp: 40
+      },
+      {
+        text: 'Membelinya karena hemat uang, nanti tinggal diberikan sedikit-sedikit.',
+        feedback: 'Berbahaya! Sekecil apa pun jamur aflatoksin tetap dapat menumpuk dan meracuni hati ternak.',
+        delta: { ketelitian: -8, keputusan: -8 },
+        xp: 8
+      },
+      {
+        text: 'Membelinya untuk diberikan kepada kerbau saja karena tubuh kerbau besar.',
+        feedback: 'Keliru! Tubuh besar tidak membuat kerbau kebal terhadap racun jamur.',
+        delta: { ketelitian: -6, keputusan: -6 },
+        xp: 10
+      }
+    ]
+  },
+  {
+    id: 'd3',
+    title: 'Bima Si Kerbau Enggan Keluar Kubangan',
+    story: 'Matahari siang sangat terik. Bima menolak ditarik keluar dari <mark data-vocab="kubangan">kubangan</mark> karena tubuhnya masih panas. Jika dipaksa, ia bisa mengamuk dan terluka.',
+    vocab: { kubangan: 'Tempat berair atau berlumpur untuk menyejukkan tubuh kerbau.' },
+    choices: [
+      {
+        text: 'Memberinya waktu mendinginkan tubuh, menyediakan air minum bersih, dan menjadwalkan aktivitas sore hari.',
+        feedback: 'Bijaksana sekali! Kamu membaca kebutuhan biologis sekaligus menjaga keselamatan.',
+        delta: { empati: 12, keputusan: 10, regulasiEmosi: 6 },
+        xp: 38
+      },
+      {
+        text: 'Menarik talinya sekuat tenaga sambil marah-marah.',
+        feedback: 'Pemaksaan menimbulkan trauma psikologis dan cedera fisik pada kerbau maupun Peternak.',
+        delta: { empati: -8, regulasiEmosi: -10 },
+        xp: 8
+      },
+      {
+        text: 'Mengeringkan kubangan agar Bima tidak punya pilihan.',
+        feedback: 'Sangat berisiko! Tanpa pendinginan, kerbau bisa mengalami kelelahan panas fatal.',
+        delta: { empati: -6, keputusan: -8 },
+        xp: 8
+      }
+    ]
+  },
+  {
+    id: 'd4',
+    title: 'Melati Tampak Lemas Setelah Memakan Rumput',
+    story: 'Setelah makan rumput dekat batas kebun, Melati berdiri goyah dan mengeluarkan air liur berlebih. Kamu menduga adanya <mark data-vocab="intoksikasi">intoksikasi</mark> pestisida.',
+    vocab: { intoksikasi: 'Kondisi keracunan akibat zat kimia berbahaya masuk ke tubuh.' },
+    choices: [
+      {
+        text: 'Menarik napas agar tidak panik, segera menghentikan pakan itu, memberi arang aktif, dan memantau kondisi.',
+        feedback: 'Tanggap dan tenang! Kesiapanmu menyelamatkan nyawa Melati.',
+        delta: { regulasiEmosi: 12, keputusan: 12, ketelitian: 8 },
+        xp: 45
+      },
+      {
+        text: 'Ikut panik dan mencoba memberikan cairan obat luka luar ke mulut sapi.',
+        feedback: 'Berbahaya! Kepanikan membuat salah memilih obat sehingga keracunan bertambah parah.',
+        delta: { regulasiEmosi: -10, ketelitian: -10 },
+        xp: 8
+      },
+      {
+        text: 'Menunggu hingga besok siapa tahu sembuh sendiri.',
+        feedback: 'Terlambat bertindak pada kasus keracunan akut dapat berakibat kematian.',
+        delta: { keputusan: -10, empati: -6 },
+        xp: 8
+      }
+    ]
+  },
+  {
+    id: 'd5',
+    title: 'Si Jago Melindungi Wilayahnya',
+    story: 'Saat kamu membersihkan kandang terlalu cepat, Si Jago mengepakkan sayap dengan gelisah. Ini adalah bentuk <mark data-vocab="teritorial">teritorial</mark> alami ayam kampung.',
+    vocab: { teritorial: 'Sikap naluriah menjaga wilayah atau ruang pribadi agar merasa aman.' },
+    choices: [
+      {
+        text: 'Memperlambat gerakan tangan, menaburkan sedikit jagung kering, dan membersihkan dari sudut lain dulu.',
+        feedback: 'Cerdas dan peka! Kamu membangun rasa percaya dengan Si Jago tanpa memicu pertarungan.',
+        delta: { empati: 10, regulasiEmosi: 10, ketelitian: 6 },
+        xp: 35
+      },
+      {
+        text: 'Mengusirnya dengan sapu agar cepat minggir.',
+        feedback: 'Tindakan itu membuat ayam trauma dan semakin agresif saat kamu mendekat.',
+        delta: { empati: -6, regulasiEmosi: -6 },
+        xp: 10
+      },
+      {
+        text: 'Membatalkan pembersihan kandang selamanya.',
+        feedback: 'Kandang kotor memicu penyakit dan bakteri berbahaya.',
+        delta: { ketelitian: -6, keputusan: -4 },
+        xp: 10
+      }
+    ]
+  },
+  {
+    id: 'd6',
+    title: 'Refleksi Saat Hewan Ternak Sakit Berat',
+    story: 'Salah satu ternak tetangga meninggal akibat keracunan air limbah. Kamu merasa sedih dan cemas jika hal serupa terjadi di peternakanmu. Apa sikap <mark data-vocab="resiliensi">resiliensi</mark> terbaik?',
+    vocab: { resiliensi: 'Ketangguhan mental untuk bangkit, belajar, dan berbenah setelah kesulitan.' },
+    choices: [
+      {
+        text: 'Mengakui rasa sedih, mengevaluasi sumber air di kandang sendiri, dan berbagi info literasi dengan tetangga.',
+        feedback: 'Kematangan psikologi tingkat tinggi! Kamu mengubah rasa cemas menjadi langkah pencegahan nyata.',
+        delta: { regulasiEmosi: 14, empati: 12, ketelitian: 8 },
+        xp: 45
+      },
+      {
+        text: 'Menutup diri dan menyalahkan keadaan tanpa memeriksa bak air sendiri.',
+        feedback: 'Menghindari evaluasi membuat risiko bahaya tetap mengintai ternakmu.',
+        delta: { regulasiEmosi: -6, keputusan: -6 },
+        xp: 10
+      },
+      {
+        text: 'Menertawakan kelalaian tetangga karena merasa peternakan sendiri pasti aman.',
+        feedback: 'Rasa percaya diri berlebihan bisa membuat Peternak lengah membaca tanda bahaya.',
+        delta: { empati: -10, ketelitian: -6 },
+        xp: 8
+      }
+    ]
+  }
+];
+
+// Mini-Game 4: Tanggap Darurat Penawar Racun (3-step Bahasa Indonesia protocol)
+export const EMERGENCY_SCENARIOS = [
+  {
+    id: 'e1',
+    title: 'Darurat: Dugaan Jamur Aflatoksin',
+    symptomText: 'Gejala tertulis: Ternak tampak lesu, berjalan sempoyongan, tidak mau makan, dan ditemukan sisa jagung berbercak hijau di dekat palung.',
+    steps: [
+      {
+        prompt: 'Langkah 1 — Tindakan awal untuk menghentikan paparan racun?',
+        options: [
+          'Singkirkan pakan berjamur dan pisahkan ternak ke area tenang (karantina)',
+          'Tambahkan air panas ke jagung berjamur lalu berikan lagi',
+          'Biarkan sisa pakan tetap di palung'
+        ],
+        correct: 0
+      },
+      {
+        prompt: 'Langkah 2 — Bahan apa yang tepat diberikan untuk mengikat racun di lambung?',
+        options: [
+          'Arang Aktif & Oralit (Penawar Racun)',
+          'Cairan Obat Luka Luar',
+          'Air Genangan Selokan'
+        ],
+        correct: 0
+      },
+      {
+        prompt: 'Langkah 3 — Bagaimana menjaga pemulihan psikologis ternak?',
+        options: [
+          'Berikan air sumur jernih, suhu sejuk, dan pantau dengan suara tenang',
+          'Gunakan suara keras agar ternak tetap terjaga',
+          'Kurangi air minum selama dua hari'
+        ],
+        correct: 0
+      }
+    ]
+  },
+  {
+    id: 'e2',
+    title: 'Darurat: Residu Pestisida pada Rumput',
+    symptomText: 'Gejala tertulis: Sapi atau kerbau mengeluarkan air liur berlebih, otot gemetar ringan, dan baru saja memakan rumput dari tepi kebun berbau kimia tajam.',
+    steps: [
+      {
+        prompt: 'Langkah 1 — Apa prioritas utama Peternak dalam 1 menit pertama?',
+        options: [
+          'Hentikan pemberian rumput itu, tenangkan diri, dan catat sumber bahan kimia',
+          'Tarik paksa ternak berlari memutari kandang',
+          'Campurkan daun singkong mentah sebagai penetral'
+        ],
+        correct: 0
+      },
+      {
+        prompt: 'Langkah 2 — Penawar darurat yang aman adalah...',
+        options: [
+          'Arang Aktif & cairan elektrolit (Oralit)',
+          'Sabun cuci piring',
+          'Pestisida dosis lebih kecil'
+        ],
+        correct: 0
+      },
+      {
+        prompt: 'Langkah 3 — Langkah pencegahan agar tidak terulang?',
+        options: [
+          'Selalu baca catatan lapangan & beri tanda pada lahan yang baru disemprot',
+          'Panen rumput di tempat yang sama tanpa memeriksa bau',
+          'Hapus label peringatan di gudang'
+        ],
+        correct: 0
+      }
+    ]
+  }
+];
