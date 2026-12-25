@@ -6,9 +6,9 @@ import {
   damp,
   dampAngle
 } from './AnimalModels.js';
-import { growthInfo } from '../data/content.js';
+import { growthInfo, CROP_MAP, SEASONS, REGIONS } from '../data/content.js';
 import { audio } from '../game/AudioManager.js';
-import { ZONES, NEW_PENS, inPenRect } from './layout.js';
+import { ZONES, NEW_PENS, FARM_PLOTS, WORKSHOP_POS, inPenRect } from './layout.js';
 import {
   createModularCharacter,
   applyCharacterAppearance,
@@ -29,7 +29,7 @@ export class FarmScene {
     this.scene.background = new THREE.Color(0x9bd7f2);
     this.scene.fog = new THREE.Fog(0xd4edf8, 24, 52);
 
-    this.camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.2, 110);
+    this.camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.2, 130);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -72,6 +72,8 @@ export class FarmScene {
       joyX: 0,
       joyY: 0,
       walkGoal: null, // THREE.Vector3 | null
+      walkQueue: [],
+      stepDist: 0,
       actionName: 'none',
       actionTimer: 0,
       keys: new Set()
@@ -85,16 +87,32 @@ export class FarmScene {
     this._lastFrameTime = 0;
 
     this.coreObstacles = [
-      { x: -0.6, z: -7.8, r: 3.4 },  // main barn
-      { x: -8.4, z: -0.3, r: 1.8 },  // chicken coop
-      { x: 8.8, z: -2.5, r: 2.3 }    // kerbau pond center
+      { x: -0.6, z: -7.8, r: 3.4 },                       // main barn
+      { x: -8.4, z: -0.3, r: 1.8 },                       // chicken coop
+      { x: 8.8, z: -2.5, r: 2.3 },                        // kerbau pond center
+      { x: WORKSHOP_POS.x, z: WORKSHOP_POS.z, r: 1.8 }    // rumah olah workshop
     ];
 
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this.groundPlane = null;
+    this.groundMat = null;
     this.animalMeshes = new Map();
     this.animalBadges = new Map();
+    this.plotGroups = new Map();
+    this.plotsStateRef = [];
+    this.upgradeMeshes = new Map();
+    this.workshopWheel = null;
+    this.isCraftingActive = false;
+    this.unlockedRegions = new Set(REGIONS.filter((r) => r.defaultUnlocked).map((r) => r.id));
+    this.lastLockedWarn = 0;
+    this.envState = { dayProgress: 0.2, weather: 'cerah', season: 'semi' };
+    this._sunOffsetX = 16;
+    this._sunOffsetY = 26;
+    this.weatherPoints = null;
+    this.weatherData = [];
+    this.starPoints = null;
+    this.farmLanternMats = [];
     this.particles = [];
     this.tempProps = [];
     this.clouds = [];
@@ -108,7 +126,8 @@ export class FarmScene {
     this.walkTargetRing = null;
     this.selectedId = null;
     this.lastNearbyKey = '';
-    this.lastZoneName = 'Kandang Utama';
+    this.lastZoneName = 'Lembah Hijau';
+    this.lastRegionId = 'green_valley';
     this.lastChunkUpdate = 0;
     this._charConfig = { ...DEFAULT_CHARACTER };
 
@@ -120,6 +139,10 @@ export class FarmScene {
     this._buildCoreFarm();
     this._buildStreamAndBridge();
     this._buildInteractiveGrass();
+    this._buildFarmPlots();
+    this._buildWorkshop();
+    this._buildPenUpgrades();
+    this._buildWeatherAndStars();
     this._buildRings();
     this._buildPeternak();
     this.chunks = new WorldChunkManager(this.scene);
@@ -136,6 +159,7 @@ export class FarmScene {
   _buildLighting() {
     const hemi = new THREE.HemisphereLight(0xe5f5ff, 0x6f9449, 1.0);
     hemi.position.set(0, 32, 0);
+    this.hemi = hemi;
     this.scene.add(hemi);
 
     const sun = new THREE.DirectionalLight(0xfff4d6, 1.8);
@@ -157,13 +181,15 @@ export class FarmScene {
 
     const fill = new THREE.DirectionalLight(0xffdfb0, 0.35);
     fill.position.set(-14, 10, -12);
+    this.fill = fill;
     this.scene.add(fill);
   }
 
   _buildCoreFarm() {
     // Seamless large meadow base ground (chunks add organic tint, trees, buildings, hills lazily)
-    const groundGeo = new THREE.CircleGeometry(72, 48);
+    const groundGeo = new THREE.CircleGeometry(96, 56);
     const groundMat = new THREE.MeshStandardMaterial({ color: 0x6ea84b, roughness: 0.96, metalness: 0.0 });
+    this.groundMat = groundMat;
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
@@ -250,7 +276,7 @@ export class FarmScene {
     // Hay bales
     this._buildHayBale(-4.6, -5.8, 0.25);
     this._buildHayBale(-4.2, -6.9, -0.4);
-    this._buildHayBale(4.0, -6.3, 0.5);
+    this._buildHayBale(3.4, -4.8, 0.5);
 
     // Soft drifting clouds (attached relative to sky dome so they stay visible while exploring)
     const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96 });
@@ -582,6 +608,541 @@ export class FarmScene {
     this.scene.add(mesh);
   }
 
+  _buildFarmPlots() {
+    // Raised dirt terrace border uniting all 6 farm plots
+    const terrace = new THREE.Mesh(
+      new THREE.BoxGeometry(5.0, 0.04, 6.0),
+      new THREE.MeshStandardMaterial({ color: 0x8d6e4c, roughness: 0.96 })
+    );
+    terrace.position.set(-13.4, 0.02, 3.2);
+    terrace.receiveShadow = true;
+    this.scene.add(terrace);
+
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x6f4a28, roughness: 0.9 });
+    const readyRingGeo = new THREE.RingGeometry(0.72, 0.88, 22);
+    readyRingGeo.rotateX(-Math.PI / 2);
+
+    FARM_PLOTS.forEach((fp) => {
+      const g = new THREE.Group();
+      g.position.set(fp.x, 0.04, fp.z);
+
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.14, 1.46), frameMat);
+      frame.position.y = 0.07;
+      frame.castShadow = true;
+      frame.receiveShadow = true;
+      g.add(frame);
+
+      const soilMat = new THREE.MeshStandardMaterial({ color: 0x9b7a52, roughness: 0.98 });
+      const soil = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.15, 1.26), soilMat);
+      soil.position.y = 0.085;
+      soil.receiveShadow = true;
+      g.add(soil);
+
+      // Tilled soil ridges (visible once tilled/planted/ready)
+      const furrows = new THREE.Group();
+      const furrowMat = new THREE.MeshStandardMaterial({ color: 0x5c3c20, roughness: 0.98 });
+      for (let i = -1; i <= 1; i++) {
+        const ridge = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.06, 0.16), furrowMat);
+        ridge.position.set(0, 0.175, i * 0.32);
+        ridge.receiveShadow = true;
+        furrows.add(ridge);
+      }
+      furrows.visible = false;
+      g.add(furrows);
+
+      // Weed tufts
+      const weeds = new THREE.Group();
+      const weedMat = new THREE.MeshStandardMaterial({ color: 0x456b2e, roughness: 0.92 });
+      [[-0.36, -0.34], [0.4, 0.28], [-0.24, 0.36]].forEach(([wx, wz]) => {
+        const tuff = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.32, 5), weedMat);
+        tuff.position.set(wx, 0.28, wz);
+        tuff.rotation.z = (wx > 0 ? -0.25 : 0.22);
+        weeds.add(tuff);
+      });
+      weeds.visible = false;
+      g.add(weeds);
+
+      // Dynamic crop container
+      const cropGroup = new THREE.Group();
+      cropGroup.position.y = 0.16;
+      g.add(cropGroup);
+
+      // Ready harvest golden ring
+      const readyRing = new THREE.Mesh(
+        readyRingGeo,
+        new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+      );
+      readyRing.position.y = 0.025;
+      readyRing.visible = false;
+      g.add(readyRing);
+
+      this.scene.add(g);
+      this.plotGroups.set(fp.id, {
+        group: g,
+        soilMat,
+        furrowMat,
+        furrows,
+        weeds,
+        cropGroup,
+        readyRing,
+        cropKey: ''
+      });
+    });
+  }
+
+  _populateCropMesh(cropGroup, cropId) {
+    while (cropGroup.children.length > 0) {
+      cropGroup.remove(cropGroup.children[0]);
+    }
+    if (!cropId) return;
+    const spots = [[-0.32, -0.32], [0.32, -0.32], [0, 0], [-0.32, 0.32], [0.32, 0.32]];
+    const stemMat = new THREE.MeshStandardMaterial({ color: 0x4b943a, roughness: 0.88 });
+    if (cropId === 'gandum') {
+      const headMat = new THREE.MeshStandardMaterial({ color: 0xe6bc47, roughness: 0.72 });
+      spots.forEach(([x, z]) => {
+        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.045, 0.78, 5), stemMat);
+        stalk.position.set(x, 0.39, z);
+        const head = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.22, 4, 6), headMat);
+        head.position.set(x, 0.78, z);
+        cropGroup.add(stalk, head);
+      });
+    } else if (cropId === 'jagung') {
+      const cobMat = new THREE.MeshStandardMaterial({ color: 0xf4c44e, roughness: 0.72 });
+      spots.forEach(([x, z]) => {
+        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, 1.02, 6), stemMat);
+        stalk.position.set(x, 0.51, z);
+        const cob = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.22, 4, 6), cobMat);
+        cob.position.set(x + 0.08, 0.65, z);
+        cob.rotation.z = -0.38;
+        cropGroup.add(stalk, cob);
+      });
+    } else if (cropId === 'buah') {
+      const bushMat = new THREE.MeshStandardMaterial({ color: 0x2d7a46, roughness: 0.85 });
+      const berryMat = new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.45 });
+      spots.forEach(([x, z]) => {
+        const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), bushMat);
+        bush.position.set(x, 0.22, z);
+        const berry = new THREE.Mesh(new THREE.SphereGeometry(0.065, 6, 6), berryMat);
+        berry.position.set(x + 0.14, 0.32, z + 0.1);
+        cropGroup.add(bush, berry);
+      });
+    } else if (cropId === 'wortel') {
+      const topMat = new THREE.MeshStandardMaterial({ color: 0x3ea34b, roughness: 0.85 });
+      const rootMat = new THREE.MeshStandardMaterial({ color: 0xf48436, roughness: 0.75 });
+      spots.forEach(([x, z]) => {
+        const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.04, 0.12, 7), rootMat);
+        tip.position.set(x, 0.06, z);
+        const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.42, 5), topMat);
+        tuft.position.set(x, 0.29, z);
+        cropGroup.add(tip, tuft);
+      });
+    } else {
+      // Rumput hijauan / default
+      const gMat = new THREE.MeshStandardMaterial({ color: 0x3a9b47, roughness: 0.86 });
+      spots.forEach(([x, z]) => {
+        const blade = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.68, 5), gMat);
+        blade.position.set(x, 0.34, z);
+        cropGroup.add(blade);
+      });
+    }
+  }
+
+  syncPlots(plots = []) {
+    this.plotsStateRef = plots;
+    plots.forEach((p) => {
+      const entry = this.plotGroups.get(p.id);
+      if (!entry) return;
+      const isTilled = p.state !== 'untilled';
+      entry.furrows.visible = isTilled;
+      if (!isTilled) {
+        entry.soilMat.color.setHex(0x9b7a52);
+      } else if (p.watered) {
+        entry.soilMat.color.setHex(0x4b2f16);
+        entry.furrowMat.color.setHex(0x3a2310);
+      } else {
+        entry.soilMat.color.setHex(0x7d5432);
+        entry.furrowMat.color.setHex(0x5c3c20);
+      }
+      entry.weeds.visible = !!p.hasWeeds;
+      entry.readyRing.visible = p.state === 'ready';
+
+      if ((p.state === 'planted' || p.state === 'ready') && p.cropId) {
+        if (entry.cropKey !== p.cropId) {
+          this._populateCropMesh(entry.cropGroup, p.cropId);
+          entry.cropKey = p.cropId;
+        }
+        entry.cropGroup.visible = true;
+        const sc = 0.28 + Math.min(1, p.growth || 0) * 0.78;
+        entry.cropGroup.scale.set(0.65 + sc * 0.35, sc, 0.65 + sc * 0.35);
+      } else {
+        entry.cropGroup.visible = false;
+        entry.cropKey = '';
+      }
+    });
+  }
+
+  _buildWorkshop() {
+    const g = new THREE.Group();
+    g.position.set(WORKSHOP_POS.x, 0, WORKSHOP_POS.z);
+
+    const floor = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 0.26, 2.8),
+      new THREE.MeshStandardMaterial({ color: 0xa68966, roughness: 0.94 })
+    );
+    floor.position.y = 0.13;
+    floor.receiveShadow = true;
+    g.add(floor);
+
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x6f451f, roughness: 0.9 });
+    [[-1.35, -1.15], [1.35, -1.15], [-1.35, 1.15], [1.35, 1.15]].forEach(([px, pz]) => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.4, 0.18), postMat);
+      post.position.set(px, 1.28, pz);
+      post.castShadow = true;
+      g.add(post);
+    });
+
+    const backWall = new THREE.Mesh(
+      new THREE.BoxGeometry(2.9, 2.1, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0xefe3c8, roughness: 0.85 })
+    );
+    backWall.position.set(0, 1.2, -1.15);
+    backWall.castShadow = true;
+    g.add(backWall);
+
+    const roof = new THREE.Mesh(
+      new THREE.ConeGeometry(2.6, 1.25, 4),
+      new THREE.MeshStandardMaterial({ color: 0xb55331, roughness: 0.78 })
+    );
+    roof.rotation.y = Math.PI / 4;
+    roof.scale.set(1.14, 1.0, 1.0);
+    roof.position.y = 2.95;
+    roof.castShadow = true;
+    g.add(roof);
+
+    // Workbench & cheese aging barrel
+    const bench = new THREE.Mesh(
+      new THREE.BoxGeometry(1.75, 0.78, 0.7),
+      new THREE.MeshStandardMaterial({ color: 0x8d5f34, roughness: 0.88 })
+    );
+    bench.position.set(-0.35, 0.65, -0.45);
+    bench.castShadow = true;
+    g.add(bench);
+
+    const barrel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.36, 0.78, 10),
+      new THREE.MeshStandardMaterial({ color: 0x7c4e24, roughness: 0.86 })
+    );
+    barrel.position.set(0.88, 0.65, -0.3);
+    barrel.castShadow = true;
+    g.add(barrel);
+
+    const cheese = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.24, 0.18, 10),
+      new THREE.MeshStandardMaterial({ color: 0xf4c44e, roughness: 0.65 })
+    );
+    cheese.position.set(-0.4, 1.13, -0.45);
+    g.add(cheese);
+
+    // Spinning side paddle wheel (spins while craftingQueue has active job)
+    const wheel = new THREE.Group();
+    wheel.position.set(1.62, 1.35, 0.1);
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.62, 0.06, 6, 12),
+      new THREE.MeshStandardMaterial({ color: 0x6f451f, roughness: 0.88 })
+    );
+    rim.rotation.y = Math.PI / 2;
+    wheel.add(rim);
+    for (let i = 0; i < 4; i++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.24, 0.1), postMat);
+      spoke.rotation.x = (i * Math.PI) / 4;
+      wheel.add(spoke);
+    }
+    this.workshopWheel = wheel;
+    g.add(wheel);
+
+    // Warm workshop lantern (brightens at night)
+    const lanternMat = new THREE.MeshStandardMaterial({
+      color: 0xffd166,
+      roughness: 0.3,
+      emissive: 0xf4a261,
+      emissiveIntensity: 0.6
+    });
+    this.farmLanternMats.push(lanternMat);
+    const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), lanternMat);
+    lantern.position.set(-1.1, 2.25, 1.15);
+    g.add(lantern);
+
+    this.scene.add(g);
+  }
+
+  setCraftingActive(flag) {
+    this.isCraftingActive = !!flag;
+  }
+
+  _buildPenUpgrades() {
+    const configs = [
+      { id: 'kandang_unggas', x: -6.2, z: 2.2, w: 6.4, d: 2.0 },
+      { id: 'kandang_besar', x: 1.5, z: 3.0, w: 7.4, d: 2.2 },
+      { id: 'kandang_kecil', x: -2.5, z: 11.8, w: 9.8, d: 2.0 },
+      { id: 'dapur_olahan', x: WORKSHOP_POS.x, z: WORKSHOP_POS.z, w: 3.4, d: 2.8, isWorkshop: true }
+    ];
+
+    configs.forEach((cfg) => {
+      const lv2 = new THREE.Group();
+      const lv3 = new THREE.Group();
+
+      if (!cfg.isWorkshop) {
+        const postMat = new THREE.MeshStandardMaterial({ color: 0x6f4a28, roughness: 0.9 });
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0x2f6f4e, roughness: 0.78 });
+        const shRoof = new THREE.Mesh(new THREE.BoxGeometry(cfg.w * 0.65, 0.14, cfg.d), roofMat);
+        shRoof.position.set(cfg.x, 2.35, cfg.z + 1.2);
+        shRoof.rotation.x = 0.16;
+        shRoof.castShadow = true;
+        lv2.add(shRoof);
+        [-cfg.w * 0.28, cfg.w * 0.28].forEach((ox) => {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 2.35, 6), postMat);
+          post.position.set(cfg.x + ox, 1.18, cfg.z + 1.2);
+          post.castShadow = true;
+          lv2.add(post);
+        });
+
+        // Lv3 glowing trim & lanterns
+        const trim = new THREE.Mesh(
+          new THREE.BoxGeometry(cfg.w * 0.68, 0.12, 0.12),
+          new THREE.MeshStandardMaterial({ color: 0xe6b84c, roughness: 0.45, metalness: 0.25 })
+        );
+        trim.position.set(cfg.x, 2.38, cfg.z + 0.24);
+        lv3.add(trim);
+        const lMat = new THREE.MeshStandardMaterial({
+          color: 0xffe082,
+          roughness: 0.3,
+          emissive: 0xffa726,
+          emissiveIntensity: 0.9
+        });
+        this.farmLanternMats.push(lMat);
+        [-cfg.w * 0.28, cfg.w * 0.28].forEach((ox) => {
+          const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), lMat);
+          lamp.position.set(cfg.x + ox, 2.08, cfg.z + 0.4);
+          lv3.add(lamp);
+        });
+      } else {
+        // Workshop upgrade canopy & golden banner lantern
+        const awning = new THREE.Mesh(
+          new THREE.BoxGeometry(3.2, 0.12, 1.1),
+          new THREE.MeshStandardMaterial({ color: 0x2f6f4e, roughness: 0.78 })
+        );
+        awning.position.set(cfg.x, 2.3, cfg.z + 1.55);
+        awning.rotation.x = 0.28;
+        lv2.add(awning);
+        const lMat = new THREE.MeshStandardMaterial({
+          color: 0xffdf7e,
+          roughness: 0.3,
+          emissive: 0xffa726,
+          emissiveIntensity: 1.0
+        });
+        this.farmLanternMats.push(lMat);
+        const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 8), lMat);
+        lamp.position.set(cfg.x + 1.1, 2.25, cfg.z + 1.35);
+        lv3.add(lamp);
+      }
+
+      lv2.visible = false;
+      lv3.visible = false;
+      this.scene.add(lv2, lv3);
+      this.upgradeMeshes.set(cfg.id, { lv2, lv3 });
+    });
+  }
+
+  syncUpgrades(upgrades = {}) {
+    this.upgradeMeshes.forEach((m, id) => {
+      const lv = upgrades[id] || 1;
+      m.lv2.visible = lv >= 2;
+      m.lv3.visible = lv >= 3;
+    });
+  }
+
+  _buildWeatherAndStars() {
+    // Pooled weather particles following Peternak (rain / snow / wind leaves)
+    const maxCount = 180;
+    const positions = new Float32Array(maxCount * 3);
+    this.weatherData = [];
+    for (let i = 0; i < maxCount; i++) {
+      const x = (Math.random() - 0.5) * 32;
+      const y = Math.random() * 14;
+      const z = (Math.random() - 0.5) * 32;
+      positions[i * 3] = x;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = z;
+      this.weatherData.push({ x, y, z, spd: 0.75 + Math.random() * 0.55 });
+    }
+    const wGeo = new THREE.BufferGeometry();
+    wGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const wMat = new THREE.PointsMaterial({
+      color: 0xbde0fe,
+      size: 0.22,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false
+    });
+    this.weatherPoints = new THREE.Points(wGeo, wMat);
+    this.weatherPoints.visible = false;
+    this.scene.add(this.weatherPoints);
+
+    // Night starfield dome
+    const starCount = 140;
+    const sPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const th = Math.random() * Math.PI * 2;
+      const ph = 0.2 + Math.random() * 0.95;
+      const r = 74;
+      sPos[i * 3] = Math.sin(ph) * Math.cos(th) * r;
+      sPos[i * 3 + 1] = Math.cos(ph) * r + 6;
+      sPos[i * 3 + 2] = Math.sin(ph) * Math.sin(th) * r;
+    }
+    const sGeo = new THREE.BufferGeometry();
+    sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+    this.starPoints = new THREE.Points(
+      sGeo,
+      new THREE.PointsMaterial({ color: 0xfff8d6, size: 0.85, transparent: true, opacity: 0, depthWrite: false })
+    );
+    this.scene.add(this.starPoints);
+  }
+
+  syncEnvironment({ dayProgress = 0.2, weather = 'cerah', season = 'semi', quality = null } = {}) {
+    this.envState = { dayProgress, weather, season };
+    const q = quality || this.settings.quality || 'medium';
+    const hour = (6 + dayProgress * 24) % 24;
+
+    // Day/night factor: 0 = bright day, 1 = deep night
+    let nightFactor = 0;
+    let duskFactor = 0;
+    if (hour >= 19 || hour < 5) nightFactor = 1;
+    else if (hour >= 17 && hour < 19) {
+      duskFactor = 1 - Math.abs(hour - 18);
+      nightFactor = (hour - 17) / 2;
+    } else if (hour >= 5 && hour < 7) {
+      duskFactor = 1 - Math.abs(hour - 6);
+      nightFactor = 1 - (hour - 5) / 2;
+    }
+
+    const sObj = SEASONS.find((s) => s.key === season) || SEASONS[0];
+    const sky = new THREE.Color(sObj.skyTint);
+    if (duskFactor > 0) sky.lerp(new THREE.Color(0xf4a261), duskFactor * 0.45);
+    if (nightFactor > 0) sky.lerp(new THREE.Color(0x162447), nightFactor * 0.86);
+
+    if (weather === 'berawan') sky.lerp(new THREE.Color(0x9fb1bd), 0.35);
+    else if (weather === 'hujan') sky.lerp(new THREE.Color(0x6d8091), 0.48);
+    else if (weather === 'hujan_deras') sky.lerp(new THREE.Color(0x415163), 0.65);
+    else if (weather === 'berkabut') sky.lerp(new THREE.Color(0xcfd8dc), 0.58);
+    else if (weather === 'bersalju') sky.lerp(new THREE.Color(0xd9e6f0), 0.42);
+
+    this.scene.background.copy(sky);
+
+    // Fog range respects graphics quality & weather
+    let fogNear = q === 'low' ? 18 : q === 'high' ? 28 : 24;
+    let fogFar = q === 'low' ? 38 : q === 'high' ? 68 : 56;
+    if (weather === 'berkabut') { fogNear = 8; fogFar = 28; }
+    else if (weather === 'hujan_deras') { fogNear = 12; fogFar = 36; }
+    else if (weather === 'hujan') { fogNear = 16; fogFar = 42; }
+    const fogCol = sky.clone().lerp(new THREE.Color(0xffffff), nightFactor > 0.5 ? 0.06 : 0.25);
+    if (!this.scene.fog) {
+      this.scene.fog = new THREE.Fog(fogCol, fogNear, fogFar);
+    } else {
+      this.scene.fog.color.copy(fogCol);
+      this.scene.fog.near = fogNear;
+      this.scene.fog.far = fogFar;
+    }
+
+    // Lighting intensities & sun arc
+    const sunAngle = ((hour - 6) / 12) * Math.PI;
+    this._sunOffsetX = Math.cos(sunAngle) * 20;
+    this._sunOffsetY = Math.max(7, Math.sin(sunAngle) * 26);
+    if (this.hemi) {
+      this.hemi.intensity = 1.0 - nightFactor * 0.58;
+      this.hemi.color.setHex(nightFactor > 0.6 ? 0x6b87b8 : 0xe5f5ff);
+    }
+    if (this.sun) {
+      const wDim = weather === 'hujan_deras' ? 0.52 : weather === 'hujan' || weather === 'berawan' ? 0.72 : 1.0;
+      this.sun.intensity = Math.max(0.28, (1.8 - nightFactor * 1.45) * wDim);
+      this.sun.color.setHex(duskFactor > 0.25 ? 0xffcb8c : nightFactor > 0.6 ? 0x8ea9db : 0xfff4d6);
+    }
+    if (this.fill) {
+      this.fill.intensity = Math.max(0.18, 0.35 - nightFactor * 0.15);
+    }
+
+    // Ground season tint
+    if (this.groundMat) {
+      this.groundMat.color.lerp(new THREE.Color(sObj.groundTint), 0.15);
+    }
+
+    // Stars & glowing night lanterns
+    if (this.starPoints) {
+      this.starPoints.material.opacity = Math.max(0, (nightFactor - 0.35) * 1.35);
+      this.starPoints.visible = nightFactor > 0.35;
+    }
+    this.farmLanternMats.forEach((m) => {
+      m.emissiveIntensity = 0.45 + nightFactor * 1.45;
+    });
+    if (this.chunks) {
+      this.chunks.setNightFactor(nightFactor);
+      this.chunks.setWindStrength(weather === 'berangin' || weather === 'hujan_deras' ? 2.2 : weather === 'hujan' ? 1.4 : 1.0);
+      this.chunks.setSeasonTheme(season);
+    }
+
+    // Weather particles visibility & style
+    if (this.weatherPoints) {
+      const active = weather === 'hujan' || weather === 'hujan_deras' || weather === 'bersalju' || weather === 'berangin';
+      this.weatherPoints.visible = active;
+      if (active) {
+        const cap = q === 'low' ? 45 : q === 'high' ? 180 : 110;
+        this.weatherPoints.geometry.setDrawRange(0, cap);
+        if (weather === 'bersalju') {
+          this.weatherPoints.material.color.setHex(0xffffff);
+          this.weatherPoints.material.size = 0.28;
+          this.weatherPoints.material.opacity = 0.88;
+        } else if (weather === 'berangin') {
+          this.weatherPoints.material.color.setHex(0xe9c46a);
+          this.weatherPoints.material.size = 0.22;
+          this.weatherPoints.material.opacity = 0.7;
+        } else {
+          this.weatherPoints.material.color.setHex(weather === 'hujan_deras' ? 0x90e0ef : 0xcdeaff);
+          this.weatherPoints.material.size = weather === 'hujan_deras' ? 0.24 : 0.18;
+          this.weatherPoints.material.opacity = weather === 'hujan_deras' ? 0.85 : 0.65;
+        }
+      }
+    }
+  }
+
+  setUnlockedRegions(list = []) {
+    this.unlockedRegions = new Set(list);
+  }
+
+  teleportTo(x, z) {
+    this.peternak.position.set(x, 0, z);
+    this.player.velX = 0;
+    this.player.velZ = 0;
+    this.player.walkGoal = null;
+    this.player.walkQueue = [];
+    this.walkTargetRing.visible = false;
+    this.orbit.target.set(x, 1.2, z);
+    this.chunks.update(this.peternak.position, this.camera, 0.016);
+    this._updateCameraImmediate();
+  }
+
+  triggerPlotAction(plotId, type = 'till') {
+    const entry = this.plotGroups.get(plotId);
+    const animMap = { till: 'harvest', harvest: 'harvest', plant: 'feed', water: 'feed', tend: 'feed' };
+    this.playCharacterAction(animMap[type] || 'feed', 0.95);
+    if (entry) {
+      this.peternak.rotation.y = Math.atan2(
+        entry.group.position.x - this.peternak.position.x,
+        entry.group.position.z - this.peternak.position.z
+      );
+      const pType = type === 'water' ? 'water' : type === 'harvest' ? 'levelup' : 'feed';
+      this.spawnParticles(pType, entry.group.position.clone().add(new THREE.Vector3(0, 0.45, 0)));
+    }
+  }
+
   _buildPeternak() {
     this.peternak = createModularCharacter(this._charConfig);
     this.peternak.position.set(-0.6, 0, -1.2);
@@ -632,23 +1193,21 @@ export class FarmScene {
     if (quality === 'low') {
       this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = false;
-      this.scene.fog = new THREE.Fog(0xd4edf8, 18, 38);
       if (this.grassMesh) this.grassMesh.visible = false;
       this.chunks.setSightDistance(30);
     } else if (quality === 'high') {
       this.renderer.setPixelRatio(Math.min(dpr, 2));
       this.renderer.shadowMap.enabled = true;
-      this.scene.fog = new THREE.Fog(0xd4edf8, 28, 64);
       if (this.grassMesh) this.grassMesh.visible = true;
-      this.chunks.setSightDistance(52);
+      this.chunks.setSightDistance(56);
     } else {
       this.renderer.setPixelRatio(Math.min(dpr, 1.5));
       this.renderer.shadowMap.enabled = true;
-      this.scene.fog = new THREE.Fog(0xd4edf8, 24, 52);
       if (this.grassMesh) this.grassMesh.visible = true;
       this.chunks.setSightDistance(44);
     }
     this.sun.castShadow = this.renderer.shadowMap.enabled;
+    this.syncEnvironment({ ...this.envState, quality });
   }
 
   setOverviewMode(enabled) {
@@ -667,17 +1226,27 @@ export class FarmScene {
     this.player.joyY = jy;
     if (Math.hypot(jx, jy) > 0.08) {
       this.player.walkGoal = null;
+      this.player.walkQueue = [];
       this.walkTargetRing.visible = false;
     }
   }
 
   guidePeternakTo(x, z) {
-    this.player.walkGoal = new THREE.Vector3(
-      THREE.MathUtils.clamp(x, -48, 48),
+    const dest = new THREE.Vector3(
+      THREE.MathUtils.clamp(x, -65, 65),
       0,
-      THREE.MathUtils.clamp(z, -48, 48)
+      THREE.MathUtils.clamp(z, -65, 65)
     );
-    this.walkTargetRing.position.set(this.player.walkGoal.x, 0.048, this.player.walkGoal.z);
+    this.player.walkQueue = [];
+    const dist = Math.hypot(dest.x - this.peternak.position.x, dest.z - this.peternak.position.z);
+    const crossDist = Math.hypot(-this.peternak.position.x, -0.8 - this.peternak.position.z);
+    if (dist > 18 && crossDist > 4) {
+      this.player.walkGoal = new THREE.Vector3(0, 0, -0.8);
+      this.player.walkQueue.push(dest);
+    } else {
+      this.player.walkGoal = dest;
+    }
+    this.walkTargetRing.position.set(dest.x, 0.048, dest.z);
     this.walkTargetRing.visible = true;
   }
 
@@ -1268,7 +1837,7 @@ export class FarmScene {
     }
   }
 
-  _resolveObstacles(pos) {
+  _resolveObstacles(pos, prevX = pos.x, prevZ = pos.z) {
     const all = [...this.coreObstacles, ...this.chunks.getObstacles()];
     for (const o of all) {
       const dx = pos.x - o.x;
@@ -1281,8 +1850,21 @@ export class FarmScene {
         pos.z += (dz / dist) * push;
       }
     }
-    pos.x = THREE.MathUtils.clamp(pos.x, -49, 49);
-    pos.z = THREE.MathUtils.clamp(pos.z, -49, 49);
+    pos.x = THREE.MathUtils.clamp(pos.x, -66, 66);
+    pos.z = THREE.MathUtils.clamp(pos.z, -66, 66);
+
+    const rid = this.chunks.getRegionIdAt(pos.x, pos.z);
+    if (rid && !this.unlockedRegions.has(rid)) {
+      pos.x = prevX;
+      pos.z = prevZ;
+      this.player.walkGoal = null;
+      this.player.walkQueue = [];
+      this.walkTargetRing.visible = false;
+      if (this.elapsed - this.lastLockedWarn > 2.5) {
+        this.lastLockedWarn = this.elapsed;
+        if (this.callbacks.onLockedRegionHit) this.callbacks.onLockedRegionHit(rid);
+      }
+    }
   }
 
   _updateCameraImmediate() {
@@ -1313,6 +1895,9 @@ export class FarmScene {
     return {
       player: { x: +this.peternak.position.x.toFixed(1), z: +this.peternak.position.z.toFixed(1) },
       zone: this.lastZoneName,
+      region: this.lastRegionId,
+      weather: this.envState.weather,
+      plotCount: this.plotsStateRef.length,
       quality: this.settings.quality,
       targetFps: this.settings.targetFps,
       animalCount: this.animalsStateRef.length,
@@ -1370,15 +1955,18 @@ export class FarmScene {
       wantVx = (nx * cosT + ny * sinT) * activeSpeed * clampLen;
       wantVz = (-nx * sinT + ny * cosT) * activeSpeed * clampLen;
       this.player.walkGoal = null;
+      this.player.walkQueue = [];
       this.walkTargetRing.visible = false;
     } else if (!this.orbit.overviewMode && !this.orbit.charFocus && this.player.walkGoal) {
       const dx = this.player.walkGoal.x - this.peternak.position.x;
       const dz = this.player.walkGoal.z - this.peternak.position.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > 0.4) {
-        const spd = dist < 1.8 ? activeSpeed * (dist / 1.8) : activeSpeed;
+      if (dist > 0.45) {
+        const spd = dist < 1.8 && this.player.walkQueue.length === 0 ? activeSpeed * (dist / 1.8) : activeSpeed;
         wantVx = (dx / dist) * Math.max(1.2, spd);
         wantVz = (dz / dist) * Math.max(1.2, spd);
+      } else if (this.player.walkQueue.length > 0) {
+        this.player.walkGoal = this.player.walkQueue.shift();
       } else {
         this.player.walkGoal = null;
         this.walkTargetRing.visible = false;
@@ -1386,11 +1974,13 @@ export class FarmScene {
     }
 
     // Smooth exponential velocity damping
+    const prevX = this.peternak.position.x;
+    const prevZ = this.peternak.position.z;
     this.player.velX = damp(this.player.velX, wantVx, 8.5, dt);
     this.player.velZ = damp(this.player.velZ, wantVz, 8.5, dt);
     this.peternak.position.x += this.player.velX * dt;
     this.peternak.position.z += this.player.velZ * dt;
-    this._resolveObstacles(this.peternak.position);
+    this._resolveObstacles(this.peternak.position, prevX, prevZ);
 
     // Real jump physics with gravity & landing squash feedback
     this.player.justLanded = false;
@@ -1477,9 +2067,50 @@ export class FarmScene {
     o.target.z = damp(o.target.z, focusZ, o.overviewMode ? 3.5 : 6.8, dt);
     this._updateCameraImmediate();
 
-    // Gently move directional sunlight shadow box with Peternak
-    this.sun.position.set(this.peternak.position.x + 16, 26, this.peternak.position.z + 14);
+    // Gently move directional sunlight shadow box with Peternak following dynamic sun arc
+    this.sun.position.set(this.peternak.position.x + (this._sunOffsetX ?? 16), this._sunOffsetY ?? 26, this.peternak.position.z + 14);
     this.sun.target.position.set(this.peternak.position.x, 0, this.peternak.position.z);
+
+    if (this.workshopWheel && this.isCraftingActive) {
+      this.workshopWheel.rotation.x += dt * 2.4;
+    }
+    this.plotGroups.forEach((entry) => {
+      if (entry.readyRing.visible) {
+        const s = 0.92 + Math.sin(this.elapsed * 5) * 0.1;
+        entry.readyRing.scale.set(s, s, 1);
+      }
+    });
+
+    if (this.weatherPoints && this.weatherPoints.visible) {
+      const posAttr = this.weatherPoints.geometry.attributes.position;
+      const arr = posAttr.array;
+      const wType = this.envState.weather;
+      const px0 = this.peternak.position.x;
+      const pz0 = this.peternak.position.z;
+      for (let i = 0; i < this.weatherData.length; i++) {
+        const d = this.weatherData[i];
+        if (wType === 'bersalju') {
+          d.y -= 2.2 * d.spd * dt;
+          d.x += Math.sin(this.elapsed * 1.6 + i) * 0.6 * dt;
+        } else if (wType === 'berangin') {
+          d.x += 9.5 * d.spd * dt;
+          d.y -= 0.7 * dt;
+        } else {
+          const fallSpd = wType === 'hujan_deras' ? 16 : 11;
+          d.y -= fallSpd * d.spd * dt;
+          d.x -= 1.5 * dt;
+        }
+        if (d.y < 0.1) d.y = 13.5;
+        if (d.x - px0 > 16) d.x -= 32;
+        else if (d.x - px0 < -16) d.x += 32;
+        if (d.z - pz0 > 16) d.z -= 32;
+        else if (d.z - pz0 < -16) d.z += 32;
+        arr[i * 3] = d.x;
+        arr[i * 3 + 1] = d.y;
+        arr[i * 3 + 2] = d.z;
+      }
+      posAttr.needsUpdate = true;
+    }
 
     if (this.cloudGroup) {
       this.cloudGroup.position.x = this.peternak.position.x * 0.65;
@@ -1537,8 +2168,13 @@ export class FarmScene {
     // 3. Lazy view-frustum + distance chunk streaming
     this.chunks.update(this.peternak.position, this.camera, dt);
 
-    // Check zone change
-    const zoneName = this.chunks.getZoneName(this.peternak.position.x, this.peternak.position.z);
+    // Check region & zone change
+    const regionId = this.chunks.getRegionIdAt(ppx, ppz);
+    if (regionId !== this.lastRegionId) {
+      this.lastRegionId = regionId;
+      if (this.callbacks.onRegionChange) this.callbacks.onRegionChange(regionId);
+    }
+    const zoneName = this.chunks.getZoneName(ppx, ppz);
     if (zoneName !== this.lastZoneName) {
       this.lastZoneName = zoneName;
       if (this.callbacks.onZoneChange) this.callbacks.onZoneChange(zoneName);
@@ -1644,7 +2280,7 @@ export class FarmScene {
           } else {
             const sx = (projVec.x * 0.5 + 0.5) * w;
             const sy = (-projVec.y * 0.5 + 0.5) * h;
-            const topSafe = w <= 720 ? 116 : 74;
+            const topSafe = w <= 720 ? 58 : 54;
             if (sy < topSafe || sy > h - 20 || sx < 10 || sx > w - 10) {
               badge.style.display = 'none';
             } else {
@@ -1679,22 +2315,42 @@ export class FarmScene {
       badge.innerHTML = `<span class="badge-name">${icon ? `<em>${icon}</em> ` : ''}${a.stage && a.stage !== 'adult' ? '🌱 ' : ''}${a.name}</span><span class="badge-bar"><i style="width:${Math.max(0, Math.round(a.health))}%;background:${hpColor}"></i></span>`;
     });
 
-    // 5. Proximity detection (animal takes priority when closer than village station)
+    // 5. Proximity detection (closest among animal, farm plot, or world station)
     let nearby = null;
     if (!this.orbit.overviewMode) {
-      const station = this.chunks.getNearbyStation(this.peternak.position.x, this.peternak.position.z);
-      if (closestAnimal && (!station || closestAnimalDist < station.distance)) {
-        nearby = closestAnimal;
+      let closestPlot = null;
+      let closestPlotDist = 2.15;
+      for (const fp of FARM_PLOTS) {
+        const d = Math.hypot(fp.x - ppx, fp.z - ppz);
+        if (d < closestPlotDist) {
+          const pData = this.plotsStateRef.find((p) => p.id === fp.id);
+          if (pData) {
+            closestPlotDist = d;
+            closestPlot = { type: 'plot', id: fp.id, data: pData, pos: fp, distance: d };
+          }
+        }
+      }
+      const rawStation = this.chunks.getNearbyStation(ppx, ppz);
+      const stationCandidate = rawStation ? { type: 'station', id: rawStation.id, data: rawStation, distance: rawStation.distance } : null;
+      const candidates = [closestAnimal, closestPlot, stationCandidate].filter(Boolean);
+      candidates.sort((a, b) => a.distance - b.distance);
+      if (candidates.length > 0) {
+        const winner = candidates[0];
+        nearby = winner;
         this.proximityRing.visible = true;
-        this.proximityRing.position.set(closestAnimal.pos.x, 0.05, closestAnimal.pos.z);
-        const s = closestAnimal.radius * (1.02 + Math.sin(this.elapsed * 5) * 0.06);
-        this.proximityRing.scale.set(s, s, 1);
-      } else if (station) {
-        nearby = { type: 'station', id: station.id, data: station, distance: station.distance };
-        this.proximityRing.visible = true;
-        this.proximityRing.position.set(station.x, 0.05, station.z);
-        const s = 1.65 + Math.sin(this.elapsed * 4.5) * 0.1;
-        this.proximityRing.scale.set(s, s, 1);
+        if (winner.type === 'animal') {
+          this.proximityRing.position.set(winner.pos.x, 0.05, winner.pos.z);
+          const s = winner.radius * (1.02 + Math.sin(this.elapsed * 5) * 0.06);
+          this.proximityRing.scale.set(s, s, 1);
+        } else if (winner.type === 'plot') {
+          this.proximityRing.position.set(winner.pos.x, 0.05, winner.pos.z);
+          const s = 1.05 + Math.sin(this.elapsed * 4.8) * 0.08;
+          this.proximityRing.scale.set(s, s, 1);
+        } else {
+          this.proximityRing.position.set(winner.data.x, 0.05, winner.data.z);
+          const s = 1.65 + Math.sin(this.elapsed * 4.5) * 0.1;
+          this.proximityRing.scale.set(s, s, 1);
+        }
       } else {
         this.proximityRing.visible = false;
       }

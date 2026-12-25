@@ -655,6 +655,51 @@ class AudioManager {
         d[i] = v;
       }
     }));
+
+    this.buffers.set('amb_rain', makeBuf(ctx, 3.0, (d, n) => {
+      const rng = seededRand(1111);
+      const bp = bpState(1950, 0.7);
+      for (let i = 0; i < n; i++) {
+        const pat = 0.75 + 0.25 * Math.sin((2 * Math.PI * i) / n * 3);
+        d[i] = bpStep(bp, (rng() - 0.5) * 0.9) * pat * 0.36;
+      }
+      crossfadeLoop(d, Math.floor(SR * 0.3));
+    }));
+
+    this.buffers.set('hoe', makeBuf(ctx, 0.2, (d, n) => {
+      const rng = seededRand(222);
+      const bp = bpState(420, 1.3);
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        const thud = Math.sin(2 * Math.PI * (140 - t * 280) * t) * envADSR(t, 0.14, 0.005, 0.03, 0.3, 0.05) * 0.35;
+        d[i] = thud + bpStep(bp, (rng() - 0.5) * 0.9) * envADSR(t, 0.18, 0.006, 0.03, 0.3, 0.06) * 0.45;
+      }
+    }));
+
+    this.buffers.set('plant', makeBuf(ctx, 0.24, (d, n) => {
+      const rng = seededRand(333);
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        const pop = Math.sin(2 * Math.PI * (340 + t * 520) * t) * envADSR(t, 0.18, 0.01, 0.03, 0.4, 0.08) * 0.24;
+        const rustle = (rng() - 0.5) * 0.2 * envADSR(t, 0.22, 0.01, 0.04, 0.25, 0.08);
+        d[i] = pop + rustle;
+      }
+      lpFilter(d, 0.45);
+    }));
+
+    this.buffers.set('craft', makeBuf(ctx, 0.52, (d, n) => {
+      const notes = [[0.0, 0.18, 440], [0.1, 0.2, 554.37], [0.2, 0.3, 659.25]];
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        let v = 0;
+        for (const [st, dur, f] of notes) {
+          if (t >= st && t < st + dur) {
+            v += (Math.sin(2 * Math.PI * f * (t - st)) + 0.2 * Math.sin(4 * Math.PI * f * (t - st))) * envADSR(t - st, dur, 0.01, 0.04, 0.6, 0.12) * 0.22;
+          }
+        }
+        d[i] = v;
+      }
+    }));
   }
 
   _startAmbienceAndMusic() {
@@ -678,6 +723,15 @@ class AudioManager {
     waterSrc.connect(this.waterGain);
     this.waterGain.connect(this.ambientGain);
     waterSrc.start();
+
+    const rainSrc = this.ctx.createBufferSource();
+    rainSrc.buffer = this.buffers.get('amb_rain');
+    rainSrc.loop = true;
+    this.rainGain = this.ctx.createGain();
+    this.rainGain.gain.value = 0.0;
+    rainSrc.connect(this.rainGain);
+    this.rainGain.connect(this.ambientGain);
+    rainSrc.start();
 
     const scheduleBird = () => {
       this._birdTimer = setTimeout(() => {
@@ -730,6 +784,19 @@ class AudioManager {
     if (!this.waterGain || !this.ctx) return;
     const target = clamp(1 - dist / 15, 0.03, 0.72);
     this.waterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.12);
+  }
+
+  setWeatherAudio(weather = 'cerah') {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.rainGain) {
+      const rTarget = weather === 'hujan_deras' ? 0.78 : weather === 'hujan' ? 0.42 : 0.0;
+      this.rainGain.gain.setTargetAtTime(rTarget, now, 0.45);
+    }
+    if (this.windGain) {
+      const wTarget = (weather === 'berangin' || weather === 'hujan_deras') ? 0.85 : weather === 'bersalju' ? 0.55 : 0.38;
+      this.windGain.gain.setTargetAtTime(wTarget, now, 0.5);
+    }
   }
 
   vibrate(ms = 35) {

@@ -4,7 +4,21 @@ import { CHARACTER_OPTIONS } from './scene/CharacterModel.js';
 import { WORLD_STATIONS } from './scene/WorldChunks.js';
 import { GameEngine } from './game/GameEngine.js';
 import { audio } from './game/AudioManager.js';
-import { ITEMS, SPECIES_INFO, TRAITS, growthInfo } from './data/content.js';
+import {
+  ITEMS,
+  SPECIES_INFO,
+  TRAITS,
+  growthInfo,
+  CROPS,
+  CROP_MAP,
+  FARM_PRODUCTS,
+  PRODUCT_MAP,
+  RECIPES,
+  BUILDING_UPGRADES,
+  REGIONS,
+  REGION_MAP
+} from './data/content.js';
+import { FARM_PLOTS } from './scene/layout.js';
 import { ModalController } from './ui/MiniGames.js';
 
 function esc(str) {
@@ -39,9 +53,12 @@ const toastLayer = document.getElementById('toast-layer');
 let selectedAnimalId = null;
 let renamingAnimalId = null;
 let careTab = 'feed';
-let currentZone = 'Kandang Utama';
-let discoveredZones = new Set(['Kandang Utama']);
+let currentZone = 'Lembah Hijau';
+let currentRegionId = 'green_valley';
+let discoveredZones = new Set(['Lembah Hijau']);
 let currentNearby = null;
+let activeBagTab = null;
+let selectedMapRegionId = 'green_valley';
 let lastHudSig = '';
 let lastSheetSig = '';
 let controlsBound = false;
@@ -57,12 +74,61 @@ function showToast(msg, type = '') {
 let farmScene;
 let modals;
 
+function updateBagDot() {
+  const dot = controlsLayer.querySelector('#bag-dot');
+  if (!dot) return;
+  const hasReady = (engine?.state?.craftingQueue || []).some((j) => j.ready);
+  dot.classList.toggle('show', hasReady);
+}
+
+function syncPauseButton() {
+  const pauseBtn = controlsLayer.querySelector('#btn-dock-pause');
+  if (!pauseBtn) return;
+  pauseBtn.textContent = engine.paused ? '▶️' : '⏸️';
+  pauseBtn.classList.toggle('active', engine.paused);
+  pauseBtn.title = engine.paused ? 'Lanjutkan Waktu' : 'Jeda Waktu';
+  pauseBtn.setAttribute('aria-label', pauseBtn.title);
+}
+
+function patchCraftJobsLive() {
+  if (activeBagTab !== 'craft') return;
+  const queue = engine.state.craftingQueue || [];
+  let needRerender = false;
+  queue.forEach((job) => {
+    const row = modalLayer.querySelector(`[data-craft-job="${job.id}"]`);
+    if (!row) { needRerender = true; return; }
+    const wasReady = row.getAttribute('data-ready') === '1';
+    if (Boolean(job.ready) !== wasReady) {
+      needRerender = true;
+      return;
+    }
+    const bar = row.querySelector('.craft-progress i');
+    const txt = row.querySelector('[data-craft-txt]');
+    const pct = Math.min(100, Math.round((job.progress / job.duration) * 100));
+    if (bar) bar.style.width = `${pct}%`;
+    if (txt) txt.textContent = job.ready ? 'Siap diambil!' : `${pct}% (${Math.ceil(job.duration - job.progress)} dtk)`;
+  });
+  if (needRerender && modalLayer.querySelector('#bag-content')) {
+    openBagModal('craft');
+  }
+}
+
 const engine = new GameEngine({
   onChange: () => {
     if (engine.state.started) {
       renderHUD();
       if (selectedAnimalId) renderCareSheet();
-      if (currentNearby?.type === 'animal') renderProximityBar();
+      if (currentNearby) renderProximityBar();
+      farmScene?.syncPlots(engine.state.plots);
+      farmScene?.setCraftingActive((engine.state.craftingQueue || []).some((j) => !j.ready));
+      farmScene?.syncEnvironment({
+        dayProgress: engine.state.dayProgress,
+        weather: engine.state.world.weather,
+        season: engine.getSeasonInfo().key
+      });
+      updateBagDot();
+      syncPauseButton();
+      if (activeBagTab === 'craft') patchCraftJobsLive();
     }
   },
   onCareEffect: (id, particleType) => farmScene?.triggerCareAction(id, particleType),
@@ -82,8 +148,31 @@ const engine = new GameEngine({
   onAnimalDied: (animal) => {
     renderCareSheet(true);
     modals?.openDeathReflection(animal);
+  },
+  onWeatherChange: (w) => {
+    audio.setWeatherAudio(w);
+    const wi = engine.getWeatherInfo();
+    showToast(`${wi.icon} Cuaca berubah: ${wi.label}`);
+  },
+  onCraftReady: (job) => {
+    updateBagDot();
+    showToast(`${job.icon} ${job.name} selesai diolah! Ambil di 🎒`, 'good');
+  },
+  onUpgradeChange: (u) => {
+    farmScene?.syncUpgrades(u);
+  },
+  onRegionUnlock: (list) => {
+    farmScene?.setUnlockedRegions(list);
+  },
+  onPlotAction: (plotId, type) => {
+    farmScene?.syncPlots(engine.state.plots);
+    farmScene?.triggerPlotAction(plotId, type);
+    renderProximityBar(true);
   }
 });
+
+currentRegionId = engine.state.world?.currentRegion || 'green_valley';
+selectedMapRegionId = currentRegionId;
 
 farmScene = new FarmScene(canvas, badgeLayer, {
   onSelectAnimal: (animalId) => {
@@ -98,7 +187,7 @@ farmScene = new FarmScene(canvas, badgeLayer, {
   },
   onProximityChange: (nearby) => {
     currentNearby = nearby;
-    renderProximityBar();
+    renderProximityBar(true);
   },
   onZoneChange: (zoneName) => {
     currentZone = zoneName;
@@ -106,8 +195,15 @@ farmScene = new FarmScene(canvas, badgeLayer, {
       discoveredZones.add(zoneName);
       showToast(`Area baru ditemukan: ${zoneName}!`, 'good');
     }
-    const zoneEl = hudLayer.querySelector('#hud-zone-pill');
-    if (zoneEl) zoneEl.textContent = `📍 ${zoneName}`;
+  },
+  onRegionChange: (regionId) => {
+    currentRegionId = regionId;
+    engine.setCurrentRegion(regionId);
+    renderHUD(true);
+  },
+  onLockedRegionHit: (regionId) => {
+    const r = REGION_MAP[regionId];
+    showToast(`🔒 ${r?.name || 'Wilayah ini'} terkunci! Buka di 🗺️ (${r?.cost || 0} koin).`);
   }
 });
 
@@ -118,77 +214,443 @@ modals = new ModalController(modalLayer, engine, {
   onToast: showToast,
   onSyncScene: () => {
     farmScene.syncAnimals(engine.state.animals);
+    farmScene.syncPlots(engine.state.plots);
+    farmScene.syncUpgrades(engine.state.upgrades);
+    farmScene.setUnlockedRegions(engine.state.world.unlockedRegions);
+    updateBagDot();
     renderHUD(true);
   },
   onClose: () => {
+    activeBagTab = null;
     renderHUD(true);
     if (selectedAnimalId) renderCareSheet(true);
+    renderProximityBar(true);
   }
 });
 
-function openGuideModal() {
+function openBagModal(initialTab = 'inv') {
+  activeBagTab = initialTab;
   const s = engine.state;
-  const mission = engine.getActiveMission();
+  const region = REGION_MAP[currentRegionId] || REGION_MAP.green_valley;
   const body = modals._openShell(
-    'Pandu Peternak & Peta Desa',
-    'Pilih hewan atau lokasi — Peternak akan berjalan halus ke sana',
+    'Tas, Pengolahan & Kandang',
+    `Saldo: ${s.coins} Koin • Lokasi: ${region.icon} ${region.name}`,
     `
-      <div class="care-tip"><strong>Misi Saat Ini:</strong><br/>${esc(mission)}</div>
-      <div>
-        <strong style="display:block;font-size:13px;margin-bottom:6px;">Lokasi Desa Nusantara (Streaming 3D)</strong>
-        <div style="display:flex;flex-direction:column;gap:7px;">
-          ${WORLD_STATIONS.map((st) => `
-            <div class="guide-row">
-              <div>
-                <strong>${st.icon} ${esc(st.name)}</strong>
-                <span>${esc(st.description)}</span>
-              </div>
-              <button type="button" class="btn btn-primary" style="min-height:36px;padding:0 12px;font-size:12px;" data-go-station="${st.id}">Jalan ke Sana</button>
-            </div>
-          `).join('')}
-        </div>
+      <div class="sheet-tabs tabs-3">
+        <button type="button" class="tab-btn ${initialTab === 'inv' ? 'active' : ''}" id="bag-tab-inv">📦 Inventaris</button>
+        <button type="button" class="tab-btn ${initialTab === 'craft' ? 'active' : ''}" id="bag-tab-craft">🧀 Olahan</button>
+        <button type="button" class="tab-btn ${initialTab === 'build' ? 'active' : ''}" id="bag-tab-build">🏗️ Kandang</button>
       </div>
-      <div>
-        <strong style="display:block;font-size:13px;margin-bottom:6px;">Daftar Ternak (8 Spesies)</strong>
-        <div style="display:flex;flex-direction:column;gap:7px;">
-          ${s.animals.map((a) => {
-            const sp = SPECIES_INFO[a.species];
-            const gi = growthInfo(a);
-            const tr = TRAITS[a.trait] || TRAITS.calm;
-            const st = a.status === 'dead' ? 'Telah Tiada' : a.status === 'poisoned' ? 'KERACUNAN!' : a.harvestReady ? 'Siap Panen ★' : `Sehat ${Math.round(a.health)}%`;
-            return `
-              <div class="guide-row">
-                <div>
-                  <strong>${sp.icon} ${esc(a.name)} (${esc(a.breed)})</strong>
-                  <span>${esc(gi.label)} • ${tr.icon} ${esc(tr.label)} • ${esc(st)}</span>
-                </div>
-                <button type="button" class="btn btn-soft" style="min-height:36px;padding:0 12px;font-size:12px;" data-go-animal="${a.id}">Hampiri</button>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      </div>
+      <div id="bag-content" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;"></div>
     `
   );
 
-  body.querySelectorAll('[data-go-station]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const id = b.getAttribute('data-go-station');
-      farmScene.guideToStation(id);
-      const st = WORLD_STATIONS.find((x) => x.id === id);
-      modals.close();
-      showToast(`Berjalan menuju ${st?.name || 'lokasi'}...`);
+  const updateSub = () => {
+    const hdr = modalLayer.querySelector('.modal-header p');
+    if (hdr) hdr.textContent = `Saldo: ${engine.state.coins} Koin • Lokasi: ${region.icon} ${region.name}`;
+  };
+
+  const renderInv = () => {
+    activeBagTab = 'inv';
+    const c = body.querySelector('#bag-content');
+    const bonusNote = currentRegionId === 'sunny_market'
+      ? '✨ Bonus Pasar Cerah aktif: +15% harga jual semua hasil!'
+      : currentRegionId === 'harbor_town'
+        ? '⚓ Bonus Kota Pelabuhan aktif: +25% harga jual barang olahan!'
+        : 'Tips: Jual di Pasar Cerah (+15%) atau Kota Pelabuhan (+25% olahan) untuk untung lebih besar.';
+    const ownedProducts = FARM_PRODUCTS.filter((p) => (engine.state.inventory[p.id] || 0) > 0);
+    const seedPills = CROPS
+      .filter((cr) => (engine.state.inventory[cr.seedId] || 0) > 0)
+      .map((cr) => `<span class="stock-pill">${cr.icon} ${esc(cr.seedName)}: ${engine.state.inventory[cr.seedId]}</span>`);
+    const supplyPills = ITEMS
+      .filter((it) => !it.isToxic && (engine.state.inventory[it.id] || 0) > 0)
+      .map((it) => `<span class="stock-pill">${it.icon} ${esc(it.name)}: ${engine.state.inventory[it.id]}</span>`);
+
+    c.innerHTML = `
+      <div class="care-tip">${bonusNote}</div>
+      <strong style="font-size:13px;color:var(--emerald-dark);">Hasil Ternak, Panen & Olahan</strong>
+      ${ownedProducts.length === 0 ? `<div class="item-label">Belum ada hasil panen atau olahan di tas. Panen dari ternak dewasa atau 6 petak lahan pertanian!</div>` : ''}
+      ${ownedProducts.map((p) => {
+        const qty = engine.state.inventory[p.id] || 0;
+        const unit = engine.getSellUnitPrice(p.id);
+        return `
+          <div class="inv-row">
+            <div class="inv-row-top">
+              <strong>${p.icon} ${esc(p.name)}</strong>
+              <span class="item-stock">x${qty} • ${unit} koin</span>
+            </div>
+            <div class="inv-actions">
+              <button type="button" class="btn btn-primary" data-sell-one="${p.id}">Jual 1 (+${unit})</button>
+              ${qty > 1 ? `<button type="button" class="btn btn-amber" data-sell-all="${p.id}">Jual Semua (+${unit * qty})</button>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('')}
+      ${seedPills.length > 0 ? `<strong style="font-size:12px;color:var(--emerald-dark);margin-top:4px;">Benih Tanaman</strong><div class="chip-wrap">${seedPills.join('')}</div>` : ''}
+      ${supplyPills.length > 0 ? `<strong style="font-size:12px;color:var(--emerald-dark);margin-top:4px;">Pakan & Obat Tersimpan</strong><div class="chip-wrap">${supplyPills.join('')}</div>` : ''}
+    `;
+
+    c.querySelectorAll('[data-sell-one]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const res = engine.sellItem(b.getAttribute('data-sell-one'), 1);
+        showToast(res.message, res.ok ? 'good' : 'danger');
+        updateSub();
+        renderInv();
+      });
     });
-  });
-  body.querySelectorAll('[data-go-animal]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const id = b.getAttribute('data-go-animal');
-      farmScene.guideToAnimal(id);
-      const a = engine.state.animals.find((x) => x.id === id);
-      modals.close();
-      showToast(`Menghampiri ${a?.name || 'ternak'}...`);
+    c.querySelectorAll('[data-sell-all]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.getAttribute('data-sell-all');
+        const res = engine.sellItem(id, engine.state.inventory[id] || 1);
+        showToast(res.message, res.ok ? 'good' : 'danger');
+        updateSub();
+        renderInv();
+      });
     });
-  });
+  };
+
+  const renderCraft = () => {
+    activeBagTab = 'craft';
+    const c = body.querySelector('#bag-content');
+    const dapurLvl = engine.state.upgrades?.dapur_olahan || 1;
+    const maxSlots = 1 + dapurLvl;
+    const queue = engine.state.craftingQueue || [];
+
+    c.innerHTML = `
+      <div class="care-tip">Slot Rumah Olah: <strong>${queue.length}/${maxSlots}</strong> (Lv.${dapurLvl}) • Tingkatkan di tab 🏗️ Kandang agar slot bertambah & lebih cepat!</div>
+      ${queue.length > 0 ? `
+        <strong style="font-size:13px;color:var(--emerald-dark);">Antrean Pengolahan</strong>
+        ${queue.map((job) => {
+          const pct = Math.min(100, Math.round((job.progress / job.duration) * 100));
+          return `
+            <div class="recipe-card" data-craft-job="${job.id}" data-ready="${job.ready ? 1 : 0}">
+              <div class="inv-row-top">
+                <strong>${job.icon} ${esc(job.name)}</strong>
+                <span class="item-stock" data-craft-txt>${job.ready ? 'Siap diambil!' : `${pct}% (${Math.ceil(job.duration - job.progress)} dtk)`}</span>
+              </div>
+              <div class="craft-progress"><i style="width:${pct}%;"></i></div>
+              ${job.ready ? `<button type="button" class="btn btn-amber" data-collect-job="${job.id}">✨ Ambil Hasil</button>` : ''}
+            </div>
+          `;
+        }).join('')}
+      ` : ''}
+      <strong style="font-size:13px;color:var(--emerald-dark);">Resep Rumah Olah</strong>
+      ${RECIPES.map((rec) => {
+        const match = engine.getRecipeIngredientMatch(rec);
+        const outProd = PRODUCT_MAP[rec.outputId];
+        const reqText = match.inputs.map((inp) => `${inp.label} (${inp.avail}/${inp.qty})`).join(', ');
+        return `
+          <div class="recipe-card">
+            <div class="inv-row-top">
+              <strong>${rec.icon} ${esc(rec.name)}</strong>
+              <span class="item-stock">${rec.duration} dtk • Jual ${outProd?.sellPrice || 0}</span>
+            </div>
+            <div class="item-label">Bahan: ${esc(reqText)}</div>
+            <button type="button" class="btn btn-primary" data-craft-rec="${rec.id}" ${match.ok && queue.length < maxSlots ? '' : 'disabled'}>
+              ${queue.length >= maxSlots ? 'Slot Penuh' : match.ok ? `Olah ${esc(rec.name)}` : 'Bahan Belum Cukup'}
+            </button>
+          </div>
+        `;
+      }).join('')}
+    `;
+
+    c.querySelectorAll('[data-collect-job]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const res = engine.collectCraft(b.getAttribute('data-collect-job'));
+        showToast(res.message, res.ok ? 'good' : 'danger');
+        updateBagDot();
+        renderCraft();
+      });
+    });
+    c.querySelectorAll('[data-craft-rec]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const res = engine.startCraft(b.getAttribute('data-craft-rec'));
+        showToast(res.message, res.ok ? 'good' : 'danger');
+        farmScene?.setCraftingActive(true);
+        renderCraft();
+      });
+    });
+  };
+
+  const renderBuild = () => {
+    activeBagTab = 'build';
+    const c = body.querySelector('#bag-content');
+    const plots = engine.state.plots || [];
+
+    c.innerHTML = `
+      <strong style="font-size:13px;color:var(--emerald-dark);">Peningkatan Bangunan & Kandang</strong>
+      ${BUILDING_UPGRADES.map((b) => {
+        const lv = engine.state.upgrades?.[b.id] || 1;
+        const isMax = lv >= 3;
+        const cost = b.costs[lv] || 0;
+        return `
+          <div class="upgrade-card">
+            <div class="inv-row-top">
+              <strong>${b.icon} ${esc(b.name)}</strong>
+              <span class="item-stock">Lv.${lv}/3</span>
+            </div>
+            <div class="item-label">
+              Saat ini: <strong>${esc(b.perks[lv - 1])}</strong>
+              ${!isMax ? `<br/>Lv.${lv + 1}: ${esc(b.perks[lv])}` : ''}
+            </div>
+            <button type="button" class="btn ${isMax ? 'btn-soft' : 'btn-amber'}" data-upgrade="${b.id}" ${isMax ? 'disabled' : ''}>
+              ${isMax ? 'Level Maksimal' : `Tingkatkan ke Lv.${lv + 1} (${cost} Koin)`}
+            </button>
+          </div>
+        `;
+      }).join('')}
+      <strong style="font-size:13px;color:var(--emerald-dark);margin-top:4px;">6 Petak Lahan Pertanian 3D</strong>
+      ${plots.map((p, idx) => {
+        const fp = FARM_PLOTS[idx];
+        const crop = p.cropId ? CROP_MAP[p.cropId] : null;
+        const stLabel = p.state === 'untilled'
+          ? 'Belum dicangkul'
+          : p.state === 'tilled'
+            ? 'Siap ditanam'
+            : p.state === 'ready'
+              ? `${crop?.icon || '🌾'} ${crop?.name || 'Tanaman'} — Siap Panen!`
+              : `${crop?.icon || '🌱'} ${crop?.name || 'Tanaman'} • ${Math.round((p.growth || 0) * 100)}% ${p.watered ? '💧' : '🏜️'}`;
+        return `
+          <div class="guide-row">
+            <div>
+              <strong>Petak #${idx + 1}</strong>
+              <span>${esc(stLabel)}</span>
+            </div>
+            <button type="button" class="btn btn-primary" style="min-height:34px;padding:0 11px;font-size:11px;" data-go-plot="${idx}">Hampirkan</button>
+          </div>
+        `;
+      }).join('')}
+    `;
+
+    c.querySelectorAll('[data-upgrade]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const res = engine.upgradeBuilding(b.getAttribute('data-upgrade'));
+        showToast(res.message, res.ok ? 'good' : 'danger');
+        updateSub();
+        farmScene?.syncUpgrades(engine.state.upgrades);
+        renderBuild();
+      });
+    });
+    c.querySelectorAll('[data-go-plot]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const fp = FARM_PLOTS[Number(b.getAttribute('data-go-plot'))];
+        if (fp) {
+          modals.close();
+          farmScene.guidePeternakTo(fp.x, fp.z + 1.05);
+          showToast('Berjalan menuju petak lahan...');
+        }
+      });
+    });
+  };
+
+  const tabBtns = {
+    inv: body.querySelector('#bag-tab-inv'),
+    craft: body.querySelector('#bag-tab-craft'),
+    build: body.querySelector('#bag-tab-build')
+  };
+  const setTab = (key) => {
+    Object.entries(tabBtns).forEach(([k, el]) => el.classList.toggle('active', k === key));
+    if (key === 'inv') renderInv();
+    else if (key === 'craft') renderCraft();
+    else renderBuild();
+  };
+  tabBtns.inv.addEventListener('click', () => setTab('inv'));
+  tabBtns.craft.addEventListener('click', () => setTab('craft'));
+  tabBtns.build.addEventListener('click', () => setTab('build'));
+  setTab(initialTab);
+}
+
+function openWorldMapModal(initialTab = 'map') {
+  activeBagTab = null;
+  if (!REGION_MAP[selectedMapRegionId]) selectedMapRegionId = currentRegionId;
+  const body = modals._openShell(
+    'Peta Dunia & Pandu Ternak',
+    'Jelajahi 9 wilayah Nusantara, pantau cuaca, atau pandu Peternak',
+    `
+      <div class="sheet-tabs">
+        <button type="button" class="tab-btn ${initialTab === 'map' ? 'active' : ''}" id="map-tab-world">🗺️ Peta 9 Wilayah</button>
+        <button type="button" class="tab-btn ${initialTab === 'guide' ? 'active' : ''}" id="map-tab-guide">🐾 Pandu Ternak</button>
+      </div>
+      <div id="map-content" style="display:flex;flex-direction:column;gap:10px;margin-top:8px;"></div>
+    `
+  );
+
+  const renderMap = () => {
+    const c = body.querySelector('#map-content');
+    const s = engine.state;
+    const t = engine.getTimeInfo();
+    const w = engine.getWeatherInfo();
+    const se = engine.getSeasonInfo();
+    const sel = REGION_MAP[selectedMapRegionId] || REGION_MAP.green_valley;
+    const selUnlocked = engine.isRegionUnlocked(sel.id);
+
+    c.innerHTML = `
+      <div class="world-env-strip">
+        <span>📅 H${s.day}</span>
+        <span>•</span>
+        <span>${t.icon} ${t.label} ${t.clockStr}</span>
+        <span>•</span>
+        <span>${w.icon} ${w.label}</span>
+        <span>•</span>
+        <span>${se.icon} Musim ${se.label}</span>
+      </div>
+      <div class="world-map-board" aria-label="Peta interaktif 9 wilayah">
+        ${REGIONS.map((r) => {
+          const unlocked = engine.isRegionUnlocked(r.id);
+          const isCur = r.id === currentRegionId;
+          const isSel = r.id === sel.id;
+          return `
+            <button
+              type="button"
+              class="map-node ${unlocked ? 'unlocked' : 'locked'} ${isCur ? 'current' : ''} ${isSel ? 'selected' : ''}"
+              style="left:${r.mapPos.x}%;top:${r.mapPos.y}%;"
+              data-map-node="${r.id}"
+            >
+              <span>${unlocked ? r.icon : '🔒'}</span>
+              <span>${esc(r.name.split(' ')[0])}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+      <div class="map-info-card">
+        <div class="inv-row-top">
+          <h3>${sel.icon} ${esc(sel.name)}</h3>
+          <span class="item-stock">${sel.id === currentRegionId ? 'Lokasi Saat Ini' : selUnlocked ? 'Terbuka' : 'Terkunci'}</span>
+        </div>
+        <p>${esc(sel.desc)}</p>
+        <div class="chip-wrap">
+          <span class="stock-pill">📦 ${esc(sel.resources)}</span>
+          ${sel.sellBonus ? `<span class="stock-pill" style="background:var(--amber-soft);color:#6b3f07;">💰 Bonus +${Math.round(sel.sellBonus * 100)}%</span>` : ''}
+        </div>
+        <div class="inv-actions">
+          ${selUnlocked ? `
+            <button type="button" class="btn btn-primary" id="btn-map-visit">🧭 Kunjungi</button>
+            <button type="button" class="btn btn-soft" id="btn-map-walk">🚶 Jalan ke Sana</button>
+          ` : `
+            <button type="button" class="btn btn-amber" id="btn-map-unlock">
+              🔓 Buka Wilayah (${sel.cost} Koin${sel.unlockLevel > s.level ? ` • Lv.${sel.unlockLevel}` : ''})
+            </button>
+          `}
+        </div>
+      </div>
+    `;
+
+    c.querySelectorAll('[data-map-node]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedMapRegionId = btn.getAttribute('data-map-node');
+        audio.play('click');
+        renderMap();
+      });
+    });
+
+    const unlockBtn = c.querySelector('#btn-map-unlock');
+    if (unlockBtn) {
+      unlockBtn.addEventListener('click', () => {
+        const res = engine.unlockRegion(sel.id);
+        showToast(res.message, res.ok ? 'good' : 'danger');
+        if (res.ok) {
+          farmScene.setUnlockedRegions(engine.state.world.unlockedRegions);
+          renderHUD(true);
+          renderMap();
+        }
+      });
+    }
+    const visitBtn = c.querySelector('#btn-map-visit');
+    if (visitBtn) {
+      visitBtn.addEventListener('click', () => {
+        audio.play('pickup');
+        farmScene.teleportTo(sel.spawn.x, sel.spawn.z);
+        currentRegionId = sel.id;
+        engine.setCurrentRegion(sel.id);
+        farmScene.syncEnvironment({
+          dayProgress: engine.state.dayProgress,
+          weather: engine.state.world.weather,
+          season: engine.getSeasonInfo().key
+        });
+        modals.close();
+        showToast(`Tiba di ${sel.icon} ${sel.name}!`, 'good');
+      });
+    }
+    const walkBtn = c.querySelector('#btn-map-walk');
+    if (walkBtn) {
+      walkBtn.addEventListener('click', () => {
+        farmScene.guidePeternakTo(sel.spawn.x, sel.spawn.z);
+        modals.close();
+        showToast(`Berjalan menuju ${sel.name}...`);
+      });
+    }
+  };
+
+  const renderGuide = () => {
+    const c = body.querySelector('#map-content');
+    const s = engine.state;
+    const mission = engine.getActiveMission();
+    const stations = WORLD_STATIONS.filter((st) => {
+      const r = REGIONS.find((reg) => reg.name === st.zone);
+      return !r || engine.isRegionUnlocked(r.id);
+    });
+
+    c.innerHTML = `
+      <div class="care-tip"><strong>Misi Saat Ini:</strong><br/>${esc(mission)}</div>
+      <strong style="font-size:13px;color:var(--emerald-dark);">Lokasi Desa & Stasiun Terbuka</strong>
+      ${stations.map((st) => `
+        <div class="guide-row">
+          <div>
+            <strong>${st.icon} ${esc(st.name)}</strong>
+            <span>${esc(st.description)}</span>
+          </div>
+          <button type="button" class="btn btn-primary" style="min-height:34px;padding:0 11px;font-size:11px;" data-go-station="${st.id}">Jalan ke Sana</button>
+        </div>
+      `).join('')}
+      <strong style="font-size:13px;color:var(--emerald-dark);margin-top:4px;">Daftar Ternak (8 Spesies)</strong>
+      ${s.animals.map((a) => {
+        const sp = SPECIES_INFO[a.species];
+        const gi = growthInfo(a);
+        const tr = TRAITS[a.trait] || TRAITS.calm;
+        const st = a.status === 'dead' ? 'Telah Tiada' : a.status === 'poisoned' ? 'KERACUNAN!' : a.harvestReady ? 'Siap Panen ★' : `Sehat ${Math.round(a.health)}%`;
+        return `
+          <div class="guide-row">
+            <div>
+              <strong>${sp.icon} ${esc(a.name)} (${esc(a.breed)})</strong>
+              <span>${esc(gi.label)} • ${tr.icon} ${esc(tr.label)} • ${esc(st)}</span>
+            </div>
+            <button type="button" class="btn btn-soft" style="min-height:34px;padding:0 11px;font-size:11px;" data-go-animal="${a.id}">Hampiri</button>
+          </div>
+        `;
+      }).join('')}
+    `;
+
+    c.querySelectorAll('[data-go-station]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.getAttribute('data-go-station');
+        farmScene.guideToStation(id);
+        const st = WORLD_STATIONS.find((x) => x.id === id);
+        modals.close();
+        showToast(`Berjalan menuju ${st?.name || 'lokasi'}...`);
+      });
+    });
+    c.querySelectorAll('[data-go-animal]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.getAttribute('data-go-animal');
+        farmScene.guideToAnimal(id);
+        const a = engine.state.animals.find((x) => x.id === id);
+        modals.close();
+        showToast(`Menghampiri ${a?.name || 'ternak'}...`);
+      });
+    });
+  };
+
+  const tabWorld = body.querySelector('#map-tab-world');
+  const tabGuide = body.querySelector('#map-tab-guide');
+  const setTab = (k) => {
+    tabWorld.classList.toggle('active', k === 'map');
+    tabGuide.classList.toggle('active', k === 'guide');
+    if (k === 'map') renderMap();
+    else renderGuide();
+  };
+  tabWorld.addEventListener('click', () => setTab('map'));
+  tabGuide.addEventListener('click', () => setTab('guide'));
+  setTab(initialTab);
 }
 
 let isRunning = false;
@@ -275,9 +737,17 @@ function openSettingsModal() {
   ];
 
   const body = modals._openShell(
-    'Pengaturan Grafis & Audio',
-    'Sesuaikan kualitas 3D dan volume tiap saluran audio',
+    'Pengaturan Grafis, Kamera & Audio',
+    'Sesuaikan kualitas 3D, jarak kamera, dan volume audio',
     `
+      <div class="opt-group">
+        <label>Kontrol Kamera</label>
+        <div class="opt-row">
+          <button type="button" class="choice-pill" id="cam-zoom-out">🔍− Perkecil</button>
+          <button type="button" class="choice-pill" id="cam-zoom-in">🔍+ Perbesar</button>
+          <button type="button" class="choice-pill" id="cam-reset">🎥 Reset Kamera</button>
+        </div>
+      </div>
       <div class="opt-group">
         <label>Kualitas Grafis 3D</label>
         <div class="opt-row">
@@ -311,10 +781,14 @@ function openSettingsModal() {
         </div>
       </div>
       <div class="audio-note">
-        <strong>Catatan Audio (Fase 2):</strong> Suara 8 jenis hewan, langkah kaki, dan suasana alam memakai buffer PCM sintetis lokal (placeholder DSP offline, bukan TTS) agar hemat kuota & tanpa latensi jaringan. Siap diganti langsung dengan rekaman asli.
+        <strong>Catatan Audio (Fase 2–4):</strong> Suara 8 jenis hewan, hujan, angin, langkah kaki, dan efek tani memakai buffer PCM sintetis lokal (placeholder DSP offline, bukan TTS) agar hemat kuota & tanpa latensi jaringan. Siap diganti rekaman asli.
       </div>
     `
   );
+
+  body.querySelector('#cam-zoom-out')?.addEventListener('click', () => { farmScene.zoomBy(3.6); audio.play('click'); });
+  body.querySelector('#cam-zoom-in')?.addEventListener('click', () => { farmScene.zoomBy(-3.6); audio.play('click'); });
+  body.querySelector('#cam-reset')?.addEventListener('click', () => { farmScene.resetCamera(); audio.play('click'); });
 
   body.querySelectorAll('[data-q]').forEach((b) => {
     b.addEventListener('click', () => {
@@ -389,35 +863,49 @@ function setupControlsLayer() {
       <div class="joystick-pad" id="joystick-pad">
         <div class="joystick-knob" id="joystick-knob"></div>
       </div>
-      <span class="joystick-hint">Geser untuk Jalan</span>
     </div>
-    <div class="action-cluster" aria-label="Aksi cepat Peternak">
-      <button type="button" class="act-btn" id="btn-run" title="Mode Lari">🏃 Lari</button>
-      <button type="button" class="act-btn" id="btn-jump" title="Lompat">⬆ Lompat</button>
-    </div>
-    <div class="nav-dock">
-      <button type="button" class="nav-btn" id="btn-open-mg">🎮 Mini-Game</button>
-      <button type="button" class="nav-btn light" id="btn-open-char">🎨 Karakter</button>
-      <button type="button" class="nav-btn light" id="btn-open-psych">🧠 Jurnal</button>
-      <button type="button" class="nav-btn amber" id="btn-open-guide">🧭 Pandu</button>
+    <div class="unified-dock" aria-label="Menu utama dan aksi cepat">
+      <button type="button" class="dock-icon-btn primary" id="btn-dock-bag" title="Tas, Olahan & Kandang" aria-label="Tas, Olahan dan Kandang">🎒<span class="dock-dot" id="bag-dot"></span></button>
+      <button type="button" class="dock-icon-btn primary" id="btn-dock-map" title="Peta 9 Wilayah & Pandu" aria-label="Peta 9 Wilayah dan Pandu">🗺️</button>
+      <button type="button" class="dock-icon-btn" id="btn-dock-shop" title="Toko, Benih & Adopsi" aria-label="Toko, Benih dan Adopsi">🏪</button>
+      <button type="button" class="dock-icon-btn" id="btn-dock-mg" title="Arena Mini-Game" aria-label="Arena Mini-Game">🎮</button>
+      <button type="button" class="dock-icon-btn" id="btn-dock-journal" title="Jurnal & Level Psikologi" aria-label="Jurnal dan Level Psikologi">📖</button>
+      <button type="button" class="dock-icon-btn" id="btn-dock-char" title="Kustomisasi Karakter" aria-label="Kustomisasi Karakter">🎨</button>
+      <button type="button" class="dock-icon-btn" id="btn-dock-run" title="Mode Lari" aria-label="Mode Lari">🏃</button>
+      <button type="button" class="dock-icon-btn" id="btn-dock-jump" title="Lompat" aria-label="Lompat">⬆️</button>
+      <button type="button" class="dock-icon-btn" id="btn-dock-pause" title="Jeda Waktu" aria-label="Jeda Waktu">⏸️</button>
+      <button type="button" class="dock-icon-btn" id="btn-dock-settings" title="Pengaturan & Kamera" aria-label="Pengaturan dan Kamera">⚙️</button>
     </div>
   `;
 
-  controlsLayer.querySelector('#btn-open-mg').addEventListener('click', () => { audio.play('click'); modals.openMiniGameHub(); });
-  controlsLayer.querySelector('#btn-open-char').addEventListener('click', () => { audio.play('click'); openCharacterCustomizer(); });
-  controlsLayer.querySelector('#btn-open-psych').addEventListener('click', () => { audio.play('click'); modals.openPsychJournal(); });
-  controlsLayer.querySelector('#btn-open-guide').addEventListener('click', () => { audio.play('click'); openGuideModal(); });
+  controlsLayer.querySelector('#btn-dock-bag').addEventListener('click', () => { audio.play('click'); openBagModal('inv'); });
+  controlsLayer.querySelector('#btn-dock-map').addEventListener('click', () => { audio.play('click'); openWorldMapModal('map'); });
+  controlsLayer.querySelector('#btn-dock-shop').addEventListener('click', () => { audio.play('click'); modals.openShop(); });
+  controlsLayer.querySelector('#btn-dock-mg').addEventListener('click', () => { audio.play('click'); modals.openMiniGameHub(); });
+  controlsLayer.querySelector('#btn-dock-journal').addEventListener('click', () => { audio.play('click'); modals.openPsychJournal(); });
+  controlsLayer.querySelector('#btn-dock-char').addEventListener('click', () => { audio.play('click'); openCharacterCustomizer(); });
 
-  const runBtn = controlsLayer.querySelector('#btn-run');
+  const runBtn = controlsLayer.querySelector('#btn-dock-run');
   runBtn.addEventListener('click', () => {
     isRunning = !isRunning;
     farmScene.setRunning(isRunning);
     runBtn.classList.toggle('active', isRunning);
     audio.play('click');
   });
-  controlsLayer.querySelector('#btn-jump').addEventListener('click', () => {
+  controlsLayer.querySelector('#btn-dock-jump').addEventListener('click', () => {
     farmScene.jump();
   });
+  controlsLayer.querySelector('#btn-dock-pause').addEventListener('click', () => {
+    engine.togglePause();
+    syncPauseButton();
+    showToast(engine.paused ? 'Waktu dijeda.' : 'Waktu dilanjutkan.');
+  });
+  controlsLayer.querySelector('#btn-dock-settings').addEventListener('click', () => {
+    audio.play('click');
+    openSettingsModal();
+  });
+  updateBagDot();
+  syncPauseButton();
 
   // Multi-touch-safe virtual analog joystick
   const pad = controlsLayer.querySelector('#joystick-pad');
@@ -574,6 +1062,83 @@ function renderProximityBar(force = false) {
     return;
   }
 
+  if (currentNearby.type === 'plot') {
+    const p = engine.state.plots.find((x) => x.id === currentNearby.id);
+    if (!p) { lastProxSig = ''; proximityLayer.innerHTML = ''; return; }
+    const idx = Math.max(0, engine.state.plots.findIndex((x) => x.id === p.id));
+    const crop = p.cropId ? CROP_MAP[p.cropId] : null;
+    const inv = engine.state.inventory;
+    const ownedSeeds = CROPS.filter((cr) => (inv[cr.seedId] || 0) > 0);
+    const seedSig = ownedSeeds.map((cr) => `${cr.id}:${inv[cr.seedId]}`).join(',');
+    const canFert = !p.fertilized && ((inv.pupuk_organik || 0) > 0 || (inv.kompos_kelinci || 0) > 0);
+    const needTend = p.state === 'planted' && (p.hasWeeds || canFert);
+    const stText = p.state === 'untilled'
+      ? 'Tanah kosong'
+      : p.state === 'tilled'
+        ? 'Siap ditanam'
+        : p.state === 'ready'
+          ? `${crop?.icon || '🌾'} Siap Panen!`
+          : `${crop?.icon || '🌱'} ${Math.round((p.growth || 0) * 100)}% ${p.watered ? '💧' : '🏜️'}${p.hasWeeds ? ' 🌿Gulma' : ''}`;
+    const sig = `plot::${p.id}::${p.state}::${p.cropId || ''}::${p.watered ? 1 : 0}::${p.hasWeeds ? 1 : 0}::${needTend ? 1 : 0}::${seedSig}`;
+    if (!force && sig === lastProxSig && proximityLayer.querySelector('#prox-card')) {
+      const stEl = proximityLayer.querySelector('[data-prox-status]');
+      if (stEl) stEl.textContent = stText;
+      return;
+    }
+    lastProxSig = sig;
+
+    let actionsHtml = '';
+    if (p.state === 'untilled') {
+      actionsHtml = `<button type="button" class="btn btn-primary" id="prox-till">⛏️ Olah Tanah</button>`;
+    } else if (p.state === 'tilled') {
+      actionsHtml = ownedSeeds.length > 0
+        ? ownedSeeds.map((cr) => `<button type="button" class="btn btn-primary" data-plant-crop="${cr.id}">${cr.icon} ${esc(cr.name)} (${inv[cr.seedId]})</button>`).join('')
+        : `<button type="button" class="btn btn-amber" id="prox-buy-seed">🏪 Beli Benih</button>`;
+    } else if (p.state === 'planted') {
+      actionsHtml = `
+        <button type="button" class="btn btn-primary" id="prox-water">💧 Siram</button>
+        ${needTend ? `<button type="button" class="btn btn-soft" id="prox-tend">🌿 Rawat/Pupuk</button>` : ''}
+      `;
+    } else {
+      actionsHtml = `<button type="button" class="btn btn-amber" id="prox-harvest-plot">🧺 Panen ${esc(crop?.name || 'Hasil')}</button>`;
+    }
+
+    proximityLayer.innerHTML = `
+      <div class="proximity-bar" id="prox-card">
+        <div class="prox-head">
+          <strong>🌱 Petak Lahan #${idx + 1}</strong>
+          <span data-prox-status>${esc(stText)}</span>
+        </div>
+        <div class="prox-actions">${actionsHtml}</div>
+      </div>
+    `;
+
+    proximityLayer.querySelector('#prox-till')?.addEventListener('click', () => {
+      const res = engine.tillPlot(p.id);
+      showToast(res.message, res.ok ? 'good' : 'danger');
+    });
+    proximityLayer.querySelectorAll('[data-plant-crop]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const res = engine.plantPlot(p.id, b.getAttribute('data-plant-crop'));
+        showToast(res.message, res.ok ? 'good' : 'danger');
+      });
+    });
+    proximityLayer.querySelector('#prox-buy-seed')?.addEventListener('click', () => modals.openShop());
+    proximityLayer.querySelector('#prox-water')?.addEventListener('click', () => {
+      const res = engine.waterPlot(p.id);
+      showToast(res.message, res.ok ? 'good' : 'danger');
+    });
+    proximityLayer.querySelector('#prox-tend')?.addEventListener('click', () => {
+      const res = engine.tendPlot(p.id);
+      showToast(res.message, res.ok ? 'good' : 'danger');
+    });
+    proximityLayer.querySelector('#prox-harvest-plot')?.addEventListener('click', () => {
+      const res = engine.harvestPlot(p.id);
+      showToast(res.message, res.ok ? 'good' : 'danger');
+    });
+    return;
+  }
+
   if (currentNearby.type === 'station') {
     const st = currentNearby.data;
     const sig = `station::${st.id}`;
@@ -593,12 +1158,20 @@ function renderProximityBar(force = false) {
     proximityLayer.querySelector('#prox-station-act').addEventListener('click', () => {
       audio.play('click');
       if (st.id === 'papan_literasi') modals.openFeedSort();
+      else if (st.id === 'rumah_olah') openBagModal('craft');
       else if (st.id === 'kebun_hijauan') {
         const res = engine.forageFreshFeed();
         showToast(res.message, res.ok ? 'good' : '');
       } else if (st.id === 'balai_desa') modals.openDilemma();
       else if (st.id === 'pos_drh') modals.openListening();
       else if (st.id === 'warung_koperasi') modals.openShop();
+      else if (st.id === 'dermaga_pelabuhan') {
+        openBagModal('inv');
+        showToast('⚓ Bonus +25% harga jual barang olahan aktif di Kota Pelabuhan!', 'good');
+      } else if (['dermaga_danau', 'gazebo_bunga', 'hutan_beri', 'pondok_salju'].includes(st.id)) {
+        const res = engine.forageRegionResource(st.id);
+        showToast(res.message, res.ok ? 'good' : '');
+      }
     });
   }
 }
@@ -610,9 +1183,20 @@ function enterGameplay() {
   controlsLayer.style.display = 'block';
   setupControlsLayer();
   farmScene.setOverviewMode(false);
+  farmScene.setUnlockedRegions(engine.state.world.unlockedRegions);
   farmScene.syncAnimals(engine.state.animals);
+  farmScene.syncPlots(engine.state.plots);
+  farmScene.syncUpgrades(engine.state.upgrades);
+  farmScene.setCraftingActive((engine.state.craftingQueue || []).some((j) => !j.ready));
+  farmScene.syncEnvironment({
+    dayProgress: engine.state.dayProgress,
+    weather: engine.state.world.weather,
+    season: engine.getSeasonInfo().key
+  });
+  audio.setWeatherAudio(engine.state.world.weather);
+  updateBagDot();
   renderHUD(true);
-  renderProximityBar();
+  renderProximityBar(true);
 }
 
 function renderTitleScreen() {
@@ -629,13 +1213,13 @@ function renderTitleScreen() {
         <div class="title-emblem">🐓 🐄 🐃 🐐 🦆 🐑 🐇 🐎</div>
         <h1>Lestari Ternak 3D</h1>
         <p class="title-sub">
-          Jelajahi desa peternakan 3D sebagai <strong>Peternak</strong> Nusantara!
-          Rawat 8 jenis hewan ternak 3D dari baru lahir hingga dewasa, jelajahi perkebunan, hingga pos kesehatan drh. Sari.
+          Jelajahi dunia terbuka 9 wilayah sebagai <strong>Peternak</strong> Nusantara!
+          Rawat 8 jenis hewan ternak 3D, bercocok tanam, olah hasil panen, dan jelajahi cuaca dinamis 4 musim.
         </p>
         <div class="title-features">
           <div class="title-feat"><span>🕹️</span><span>Jalan Bebas 3D</span></div>
-          <div class="title-feat"><span>🐾</span><span>8 Jenis Ternak</span></div>
-          <div class="title-feat"><span>📖</span><span>Baca & Simak ID</span></div>
+          <div class="title-feat"><span>🌾</span><span>Tani & Olahan</span></div>
+          <div class="title-feat"><span>🗺️</span><span>9 Wilayah</span></div>
         </div>
         <div class="title-actions">
           <button type="button" class="btn btn-primary" id="btn-start-game">
@@ -650,13 +1234,15 @@ function renderTitleScreen() {
     audio.unlock();
     audio.play('correct');
     enterGameplay();
-    showToast('Geser joystick kiri bawah untuk berjalan mendekati ternak!', 'good');
+    showToast('Geser joystick kanan bawah untuk berjalan mendekati ternak!', 'good');
   });
   const resetBtn = titleLayer.querySelector('#btn-reset-game');
   if (resetBtn) {
     resetBtn.addEventListener('click', () => {
       audio.unlock();
       engine.resetGame();
+      currentRegionId = 'green_valley';
+      farmScene.teleportTo(-0.6, -1.2);
       enterGameplay();
       showToast('Peternakan baru siap dijelajahi!', 'good');
     });
@@ -665,81 +1251,48 @@ function renderTitleScreen() {
 
 function hudSignature() {
   const s = engine.state;
+  const t = engine.getTimeInfo();
+  const w = engine.getWeatherInfo();
+  const se = engine.getSeasonInfo();
   const poisoned = s.animals.find((a) => a.status === 'poisoned');
   return [
     s.level, s.coins, s.day,
-    audio.sfxMuted ? 1 : 0,
-    audio.voiceMuted ? 1 : 0,
-    engine.paused ? 1 : 0,
+    t.clockStr, w.key, se.key,
+    currentRegionId,
     poisoned ? poisoned.id : ''
   ].join('::');
 }
 
 function renderHUD(force = false) {
   const sig = hudSignature();
-  const s = engine.state;
-  const lvl = engine.getLevelInfo();
-  const next = engine.getNextLevelInfo();
-  const xpPct = next
-    ? Math.min(100, Math.round(((s.xp - lvl.xpRequired) / (next.xpRequired - lvl.xpRequired)) * 100))
-    : 100;
-
-  if (!force && sig === lastHudSig && hudLayer.innerHTML) {
-    const xpFill = hudLayer.querySelector('.xp-track i');
-    if (xpFill) xpFill.style.width = `${xpPct}%`;
-    return;
-  }
+  if (!force && sig === lastHudSig && hudLayer.innerHTML) return;
   lastHudSig = sig;
+  const s = engine.state;
+  const t = engine.getTimeInfo();
+  const w = engine.getWeatherInfo();
+  const se = engine.getSeasonInfo();
+  const region = REGION_MAP[currentRegionId] || REGION_MAP.green_valley;
   const poisoned = s.animals.find((a) => a.status === 'poisoned');
 
   hudLayer.innerHTML = `
     <div class="hud-top">
-      <div class="hud-cluster">
-        <div class="hud-pill" id="hud-lvl-pill" style="cursor:pointer;" title="Lihat Tingkatan Psikologi">
-          <div class="lvl-badge">${s.level}</div>
-          <div class="lvl-meta">
-            <strong>${esc(lvl.title)}</strong>
-            <span>${esc(lvl.psychStage)}</span>
-            <div class="xp-track"><i style="width:${xpPct}%;"></i></div>
-          </div>
-        </div>
-        <div class="hud-pill">
-          <span class="stat-chip">🪙 ${s.coins}</span>
-          <span style="color:var(--border);">|</span>
-          <span class="stat-chip">☀️ H${s.day}</span>
-        </div>
-        <div class="zone-pill" id="hud-zone-pill">📍 ${esc(currentZone)}</div>
-        ${poisoned ? `<button type="button" class="alert-pill" id="btn-alert-poison">☠ ${esc(poisoned.name)}!</button>` : ''}
-      </div>
-      <div class="hud-cluster">
-        <button type="button" class="btn-icon" id="btn-zoom-out" title="Perkecil Kamera">−</button>
-        <button type="button" class="btn-icon" id="btn-zoom-in" title="Perbesar Kamera">+</button>
-        <button type="button" class="btn-icon" id="btn-sfx" title="Efek Suara">${audio.sfxMuted ? '🔇' : '🔔'}</button>
-        <button type="button" class="btn-icon" id="btn-voice" title="Narasi Bahasa Indonesia">${audio.voiceMuted ? '🔕' : '🗣️'}</button>
-        <button type="button" class="btn-icon" id="btn-pause" title="Jeda Waktu">${engine.paused ? '▶' : '⏸'}</button>
-        <button type="button" class="btn-icon" id="btn-settings" title="Grafis & Audio">⚙️</button>
-        <button type="button" class="btn-icon" id="btn-reset-cam" title="Reset Kamera">🎥</button>
+      <div class="hud-bar" role="status" aria-label="Ringkasan status peternakan">
+        <button type="button" class="hud-chip" id="hud-lvl-pill" title="Level & Jurnal">⭐${s.level}</button>
+        <span class="hud-sep">|</span>
+        <span class="hud-chip" title="Koin">🪙${s.coins}</span>
+        <span class="hud-sep">|</span>
+        <span class="hud-chip" title="Hari ${s.day} • ${t.label}">${t.icon}${t.clockStr}</span>
+        <span class="hud-chip" title="Cuaca: ${w.label}">${w.icon}</span>
+        <span class="hud-chip" title="Musim ${se.label}">${se.icon}</span>
+        <span class="hud-sep">|</span>
+        <button type="button" class="hud-chip region" id="hud-region-pill" title="Buka Peta Wilayah">📍${esc(region.name)}</button>
+        ${poisoned ? `<button type="button" class="hud-alert-icon" id="btn-alert-poison" title="${esc(poisoned.name)} keracunan!">☠</button>` : ''}
       </div>
     </div>
   `;
 
   hudLayer.querySelector('#hud-lvl-pill').addEventListener('click', () => modals.openPsychJournal());
-  hudLayer.querySelector('#btn-zoom-out').addEventListener('click', () => farmScene.zoomBy(3.6));
-  hudLayer.querySelector('#btn-zoom-in').addEventListener('click', () => farmScene.zoomBy(-3.6));
-  hudLayer.querySelector('#btn-sfx').addEventListener('click', () => {
-    audio.sfxMuted = !audio.sfxMuted;
-    engine.updateSettings({ audio: audio.getSettings() });
-    renderHUD(true);
-  });
-  hudLayer.querySelector('#btn-voice').addEventListener('click', () => {
-    audio.voiceMuted = !audio.voiceMuted;
-    if (audio.voiceMuted) audio.stopSpeaking();
-    engine.updateSettings({ audio: audio.getSettings() });
-    renderHUD(true);
-  });
-  hudLayer.querySelector('#btn-pause').addEventListener('click', () => { engine.togglePause(); showToast(engine.paused ? 'Waktu dijeda.' : 'Waktu dilanjutkan.'); });
-  hudLayer.querySelector('#btn-settings').addEventListener('click', () => { audio.play('click'); openSettingsModal(); });
-  hudLayer.querySelector('#btn-reset-cam').addEventListener('click', () => farmScene.resetCamera());
+  hudLayer.querySelector('#hud-region-pill').addEventListener('click', () => openWorldMapModal('map'));
 
   const alertBtn = hudLayer.querySelector('#btn-alert-poison');
   if (alertBtn && poisoned) {
@@ -903,7 +1456,7 @@ function renderCareSheet(force = false) {
             <div class="metric-box"><div class="metric-head"><span>Kenyamanan</span><span data-metric-val="comfort">${Math.round(animal.comfort ?? 80)}%</span></div><div class="metric-bar"><i data-metric-bar="comfort" style="width:${animal.comfort ?? 80}%;background:${barColor(animal.comfort ?? 80)};"></i></div></div>
             <div class="metric-box span-2"><div class="metric-head"><span>Berat Badan</span><span data-metric-val="weight">${Math.round(wVal)}% • ${weightLabel(wVal)}</span></div><div class="metric-bar"><i data-metric-bar="weight" style="width:${wVal}%;background:${wColor};"></i></div></div>
           </div>
-          <div class="sheet-tabs">
+          <div class="sheet-tabs tabs-3">
             <button type="button" class="tab-btn ${careTab === 'feed' ? 'active' : ''}" id="tab-feed">🌾 Pakan & Obat</button>
             <button type="button" class="tab-btn ${careTab === 'care' ? 'active' : ''}" id="tab-care">💚 Rawat & Panen</button>
             <button type="button" class="tab-btn ${careTab === 'history' ? 'active' : ''}" id="tab-history">📋 Riwayat</button>
@@ -935,7 +1488,7 @@ function renderCareSheet(force = false) {
               ${gi.stage !== 'adult'
                 ? `Menunggu Dewasa (${esc(gi.label)})`
                 : animal.harvestReady
-                  ? `★ Panen ${esc(sp.produceName)} (+${sp.produceValue} Koin)`
+                  ? (sp.produceId ? `★ Panen ${esc(sp.produceName)} (→ 🎒 Tas)` : `★ Panen ${esc(sp.produceName)} (+${sp.produceValue} Koin)`)
                   : `Progres ${esc(sp.produceName)}: ${Math.round(animal.harvestProgress * 100)}%`}
             </button>
             <div style="display:flex;gap:6px;">
@@ -1045,10 +1598,21 @@ function renderCareSheet(force = false) {
 
 // Boot
 farmScene.updateCharacterAppearance(engine.state.character);
-farmScene.applyQualitySettings(engine.state.settings);
-if (engine.state.settings.audio) audio.applySettings(engine.state.settings.audio);
+farmScene.setUnlockedRegions(engine.state.world.unlockedRegions);
 farmScene.syncAnimals(engine.state.animals);
+farmScene.syncPlots(engine.state.plots);
+farmScene.syncUpgrades(engine.state.upgrades);
+farmScene.setCraftingActive((engine.state.craftingQueue || []).some((j) => !j.ready));
+farmScene.applyQualitySettings(engine.state.settings);
+farmScene.syncEnvironment({
+  dayProgress: engine.state.dayProgress,
+  weather: engine.state.world.weather,
+  season: engine.getSeasonInfo().key
+});
+if (engine.state.settings.audio) audio.applySettings(engine.state.settings.audio);
+audio.setWeatherAudio(engine.state.world.weather);
 farmScene.start();
 engine.startLoop();
 renderTitleScreen();
+updateBagDot();
 

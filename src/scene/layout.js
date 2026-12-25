@@ -1,8 +1,21 @@
 import * as THREE from 'three';
 
-// Tata letak kandang & area hewan (dipakai FarmScene dan WorldChunks agar tidak saling tumpang tindih).
+// Tata letak kandang, lahan pertanian, & Rumah Olah (dipakai FarmScene dan WorldChunks agar bebas tumpang tindih).
 const V = (x, z) => new THREE.Vector3(x, 0, z);
 const pt = (sx, sz, lx, lz) => ({ stand: V(sx, sz), look: V(lx, lz) });
+
+// 6 petak lahan pertanian 3D (terletak di sebelah barat kandang ayam, teras rapi 2×3)
+export const FARM_PLOTS = [
+  { id: 'plot-0', x: -14.4, z: 1.4 },
+  { id: 'plot-1', x: -12.4, z: 1.4 },
+  { id: 'plot-2', x: -14.4, z: 3.2 },
+  { id: 'plot-3', x: -12.4, z: 3.2 },
+  { id: 'plot-4', x: -14.4, z: 5.0 },
+  { id: 'plot-5', x: -12.4, z: 5.0 }
+];
+
+// Rumah Olah (Artisan Workshop) di timur lumbung utama
+export const WORKSHOP_POS = { x: 4.4, z: -7.8, radius: 2.8 };
 
 // Kandang baru Fase 2 (pagar, alas tanah, palung pakan & air dibangun otomatis oleh FarmScene).
 export const NEW_PENS = [
@@ -41,9 +54,11 @@ export const ZONES = {
   bebek: { center: V(8.6, -9.6), rx: 2.7, rz: 2.1, feed: pt(7.2, -10.1, 7.2, -11.0), water: pt(9.9, -8.7, 9.9, -9.7) }
 };
 
-// Persegi kandang (untuk mengecualikan rumput & sebaran pohon di dalam kandang).
+// Persegi kandang, lahan pertanian, & Rumah Olah (untuk mengecualikan rumput & sebaran pohon/bunga).
 export const PEN_RECTS = [
-  { cx: -6.2, cz: 2.2, w: 7.6, d: 7.0 }, // kandang ayam
+  { cx: -6.2, cz: 2.2, w: 7.6, d: 7.0 },     // kandang ayam
+  { cx: -13.4, cz: 3.2, w: 5.4, d: 6.4 },    // teras lahan pertanian 2x3
+  { cx: 4.4, cz: -7.8, w: 3.2, d: 3.0 },     // rumah olah
   ...NEW_PENS.map((p) => ({ cx: p.cx, cz: p.cz, w: p.w, d: p.d }))
 ];
 

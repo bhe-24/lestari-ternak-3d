@@ -5,6 +5,7 @@ import {
   EMERGENCY_SCENARIOS,
   LEVELS,
   ITEMS,
+  CROPS,
   ADOPTABLE_ANIMALS,
   SPECIES_INFO,
   TRAITS
@@ -467,16 +468,22 @@ export class ModalController {
     const safeItems = ITEMS.filter((it) => !it.isToxic);
     const body = this._openShell(
       'Toko & Adopsi Ternak',
-      `Saldo Koin: ${this.engine.state.coins} koin — Belanja pakan aman & adopsi ternak baru`,
+      `Saldo Koin: ${this.engine.state.coins} koin — Belanja pakan, benih & adopsi ternak`,
       `
-        <div class="sheet-tabs">
-          <button type="button" class="tab-btn active" id="tab-supplies">Pakan & Obat Aman</button>
-          <button type="button" class="tab-btn" id="tab-adopt">Adopsi Ternak Baru</button>
+        <div class="sheet-tabs tabs-3">
+          <button type="button" class="tab-btn active" id="tab-supplies">🌾 Pakan</button>
+          <button type="button" class="tab-btn" id="tab-seeds">🌱 Benih</button>
+          <button type="button" class="tab-btn" id="tab-adopt">🐾 Adopsi</button>
         </div>
         <div id="shop-content"></div>
       `,
       'amber'
     );
+
+    const updateHeader = () => {
+      const hdr = this.mountEl.querySelector('.modal-header p');
+      if (hdr) hdr.textContent = `Saldo Koin: ${this.engine.state.coins} koin — Belanja pakan, benih & adopsi ternak`;
+    };
 
     const renderSupplies = () => {
       const container = body.querySelector('#shop-content');
@@ -496,8 +503,32 @@ export class ModalController {
         b.addEventListener('click', () => {
           const res = this.engine.buyItem(b.getAttribute('data-buy'), 1);
           if (this.callbacks.onToast) this.callbacks.onToast(res.message, res.ok ? 'good' : 'danger');
-          this.mountEl.querySelector('.modal-header p').textContent = `Saldo Koin: ${this.engine.state.coins} koin — Belanja pakan aman & adopsi ternak baru`;
+          updateHeader();
           renderSupplies();
+        });
+      });
+    };
+
+    const renderSeeds = () => {
+      const container = body.querySelector('#shop-content');
+      container.innerHTML = `<div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+        ${CROPS.map((c) => `
+          <div class="item-card">
+            <div class="item-top">
+              <strong>${c.icon} ${esc(c.seedName)}</strong>
+              <span class="item-stock">Stok: ${this.engine.state.inventory[c.seedId] || 0}</span>
+            </div>
+            <div class="item-label">Tumbuh ±${c.growSeconds} dtk • Panen ${c.yieldQty}x ${esc(c.name)} (jual di 🎒 Tas atau olah di Rumah Olah).</div>
+            <button type="button" class="btn btn-primary" data-buy-seed="${c.id}">Beli (${c.seedCost} Koin)</button>
+          </div>
+        `).join('')}
+      </div>`;
+      container.querySelectorAll('[data-buy-seed]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const res = this.engine.buySeed(b.getAttribute('data-buy-seed'), 1);
+          if (this.callbacks.onToast) this.callbacks.onToast(res.message, res.ok ? 'good' : 'danger');
+          updateHeader();
+          renderSeeds();
         });
       });
     };
@@ -532,23 +563,26 @@ export class ModalController {
           const res = this.engine.adoptAnimal(b.getAttribute('data-adopt'));
           if (this.callbacks.onToast) this.callbacks.onToast(res.message, res.ok ? 'good' : 'danger');
           if (this.callbacks.onSyncScene) this.callbacks.onSyncScene();
-          const hdr = this.mountEl.querySelector('.modal-header p');
-          if (hdr) hdr.textContent = `Saldo Koin: ${this.engine.state.coins} koin — Belanja pakan aman & adopsi ternak baru`;
+          updateHeader();
           renderAdopt();
         });
       });
     };
 
-    body.querySelector('#tab-supplies').addEventListener('click', (e) => {
-      e.target.classList.add('active');
-      body.querySelector('#tab-adopt').classList.remove('active');
-      renderSupplies();
-    });
-    body.querySelector('#tab-adopt').addEventListener('click', (e) => {
-      e.target.classList.add('active');
-      body.querySelector('#tab-supplies').classList.remove('active');
-      renderAdopt();
-    });
+    const tabBtns = {
+      supplies: body.querySelector('#tab-supplies'),
+      seeds: body.querySelector('#tab-seeds'),
+      adopt: body.querySelector('#tab-adopt')
+    };
+    const setTab = (key) => {
+      Object.entries(tabBtns).forEach(([k, el]) => el.classList.toggle('active', k === key));
+      if (key === 'supplies') renderSupplies();
+      else if (key === 'seeds') renderSeeds();
+      else renderAdopt();
+    };
+    tabBtns.supplies.addEventListener('click', () => setTab('supplies'));
+    tabBtns.seeds.addEventListener('click', () => setTab('seeds'));
+    tabBtns.adopt.addEventListener('click', () => setTab('adopt'));
     renderSupplies();
   }
 

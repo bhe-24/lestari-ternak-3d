@@ -4,6 +4,7 @@ export const SPECIES_INFO = {
   ayam: {
     label: 'Ayam',
     icon: '🐓',
+    produceId: 'telur_segar',
     produceName: 'Telur Segar',
     produceValue: 22,
     growthFactor: 0.55,
@@ -13,6 +14,7 @@ export const SPECIES_INFO = {
   sapi: {
     label: 'Sapi',
     icon: '🐄',
+    produceId: 'susu_murni',
     produceName: 'Susu Murni',
     produceValue: 40,
     growthFactor: 1.0,
@@ -22,6 +24,7 @@ export const SPECIES_INFO = {
   kerbau: {
     label: 'Kerbau',
     icon: '🐃',
+    produceId: 'pupuk_organik',
     produceName: 'Pupuk Organik & Tenaga Bajak',
     produceValue: 48,
     growthFactor: 1.1,
@@ -31,6 +34,7 @@ export const SPECIES_INFO = {
   kambing: {
     label: 'Kambing',
     icon: '🐐',
+    produceId: 'susu_kambing',
     produceName: 'Susu Kambing',
     produceValue: 34,
     growthFactor: 0.7,
@@ -40,6 +44,7 @@ export const SPECIES_INFO = {
   bebek: {
     label: 'Bebek',
     icon: '🦆',
+    produceId: 'telur_bebek',
     produceName: 'Telur Bebek',
     produceValue: 26,
     growthFactor: 0.55,
@@ -49,6 +54,7 @@ export const SPECIES_INFO = {
   domba: {
     label: 'Domba',
     icon: '🐑',
+    produceId: 'wol_domba',
     produceName: 'Wol Domba',
     produceValue: 36,
     growthFactor: 0.8,
@@ -58,6 +64,7 @@ export const SPECIES_INFO = {
   kelinci: {
     label: 'Kelinci',
     icon: '🐇',
+    produceId: 'kompos_kelinci',
     produceName: 'Kompos Kelinci',
     produceValue: 24,
     growthFactor: 0.5,
@@ -67,6 +74,7 @@ export const SPECIES_INFO = {
   kuda: {
     label: 'Kuda',
     icon: '🐎',
+    produceId: null,
     produceName: 'Jasa Tunggang & Tarik',
     produceValue: 55,
     growthFactor: 1.2,
@@ -859,3 +867,373 @@ export const EMERGENCY_SCENARIOS = [
     ]
   }
 ];
+
+// ===== FASE 3: PERTANIAN, PRODUK, RESEP OLAHAN & PENINGKATAN BANGUNAN =====
+
+export const CROPS = [
+  {
+    id: 'gandum',
+    seedId: 'benih_gandum',
+    seedName: 'Benih Gandum',
+    name: 'Gandum Emas',
+    icon: '🌾',
+    seedCost: 8,
+    growSeconds: 36,
+    yieldQty: 2,
+    produceId: 'gandum',
+    color: 0xe6be4c,
+    shape: 'wheat'
+  },
+  {
+    id: 'buah_segar',
+    seedId: 'benih_buah',
+    seedName: 'Benih Buah Berry',
+    name: 'Buah Berry Segar',
+    icon: '🍓',
+    seedCost: 10,
+    growSeconds: 42,
+    yieldQty: 2,
+    produceId: 'buah_segar',
+    color: 0xe63946,
+    shape: 'berry'
+  },
+  {
+    id: 'jagung_pipil',
+    seedId: 'benih_jagung',
+    seedName: 'Benih Jagung',
+    name: 'Jagung Pipil',
+    icon: '🌽',
+    seedCost: 7,
+    growSeconds: 34,
+    yieldQty: 2,
+    produceId: 'jagung_pipil',
+    color: 0xf4c44e,
+    shape: 'corn'
+  },
+  {
+    id: 'wortel_segar',
+    seedId: 'benih_wortel',
+    seedName: 'Benih Wortel',
+    name: 'Wortel Organik',
+    icon: '🥕',
+    seedCost: 6,
+    growSeconds: 30,
+    yieldQty: 2,
+    produceId: 'wortel_segar',
+    color: 0xf77f00,
+    shape: 'carrot'
+  },
+  {
+    id: 'rumput_gajah',
+    seedId: 'benih_rumput',
+    seedName: 'Benih Rumput Gajah',
+    name: 'Rumput Gajah',
+    icon: '🌿',
+    seedCost: 5,
+    growSeconds: 26,
+    yieldQty: 2,
+    produceId: 'rumput_gajah',
+    color: 0x3a9d4a,
+    shape: 'grass'
+  }
+];
+
+export const CROP_MAP = Object.fromEntries(CROPS.map((c) => [c.id, c]));
+
+export const FARM_PRODUCTS = [
+  { id: 'telur_segar', name: 'Telur Segar', icon: '🥚', sellPrice: 22, category: 'hasil' },
+  { id: 'telur_bebek', name: 'Telur Bebek', icon: '🥚', sellPrice: 26, category: 'hasil' },
+  { id: 'susu_murni', name: 'Susu Murni', icon: '🥛', sellPrice: 40, category: 'hasil' },
+  { id: 'susu_kambing', name: 'Susu Kambing', icon: '🥛', sellPrice: 34, category: 'hasil' },
+  { id: 'wol_domba', name: 'Wol Domba', icon: '🧶', sellPrice: 36, category: 'hasil' },
+  { id: 'pupuk_organik', name: 'Pupuk Organik', icon: '🪴', sellPrice: 32, category: 'hasil', isFertilizer: true },
+  { id: 'kompos_kelinci', name: 'Kompos Kelinci', icon: '🪴', sellPrice: 24, category: 'hasil', isFertilizer: true },
+  { id: 'gandum', name: 'Gandum Emas', icon: '🌾', sellPrice: 18, category: 'hasil' },
+  { id: 'buah_segar', name: 'Buah Berry Segar', icon: '🍓', sellPrice: 20, category: 'hasil' },
+  { id: 'keju_artisan', name: 'Keju Nusantara', icon: '🧀', sellPrice: 78, category: 'olahan' },
+  { id: 'kue_desa', name: 'Kue Bolu Desa', icon: '🍰', sellPrice: 76, category: 'olahan' },
+  { id: 'tepung_gandum', name: 'Tepung Gandum', icon: '🥖', sellPrice: 62, category: 'olahan' },
+  { id: 'selai_buah', name: 'Selai Buah', icon: '🫙', sellPrice: 68, category: 'olahan' },
+  { id: 'benang_wol', name: 'Benang Wol', icon: '🧵', sellPrice: 70, category: 'olahan' }
+];
+
+export const PRODUCT_MAP = Object.fromEntries(FARM_PRODUCTS.map((p) => [p.id, p]));
+
+export const RECIPES = [
+  {
+    id: 'make_keju',
+    name: 'Keju Nusantara',
+    icon: '🧀',
+    outputId: 'keju_artisan',
+    inputs: [{ anyOf: ['susu_murni', 'susu_kambing'], qty: 1, label: '1 Susu (Sapi/Kambing)' }],
+    duration: 6,
+    xp: 18
+  },
+  {
+    id: 'make_kue',
+    name: 'Kue Bolu Desa',
+    icon: '🍰',
+    outputId: 'kue_desa',
+    inputs: [{ anyOf: ['telur_segar', 'telur_bebek'], qty: 2, label: '2 Telur (Ayam/Bebek)' }],
+    duration: 6,
+    xp: 18
+  },
+  {
+    id: 'make_tepung',
+    name: 'Tepung Gandum',
+    icon: '🥖',
+    outputId: 'tepung_gandum',
+    inputs: [{ anyOf: ['gandum'], qty: 2, label: '2 Gandum Emas' }],
+    duration: 5,
+    xp: 15
+  },
+  {
+    id: 'make_selai',
+    name: 'Selai Buah',
+    icon: '🫙',
+    outputId: 'selai_buah',
+    inputs: [{ anyOf: ['buah_segar'], qty: 2, label: '2 Buah Segar' }],
+    duration: 6,
+    xp: 16
+  },
+  {
+    id: 'make_benang',
+    name: 'Benang Wol',
+    icon: '🧵',
+    outputId: 'benang_wol',
+    inputs: [{ anyOf: ['wol_domba'], qty: 1, label: '1 Wol Domba' }],
+    duration: 5,
+    xp: 16
+  }
+];
+
+export const BUILDING_UPGRADES = [
+  {
+    id: 'kandang_unggas',
+    name: 'Kandang Ayam & Bebek',
+    icon: '🐓',
+    species: ['ayam', 'bebek'],
+    costs: [0, 75, 150],
+    perks: ['Dasar', '+25% hasil & lebih bersih', '+50% hasil & peluang panen ganda']
+  },
+  {
+    id: 'kandang_besar',
+    name: 'Kandang Sapi, Kerbau & Kuda',
+    icon: '🐄',
+    species: ['sapi', 'kerbau', 'kuda'],
+    costs: [0, 100, 200],
+    perks: ['Dasar', '+25% hasil & atap teduh', '+50% hasil, lentera & panen ganda']
+  },
+  {
+    id: 'kandang_kecil',
+    name: 'Kandang Kambing, Domba & Kelinci',
+    icon: '🐑',
+    species: ['kambing', 'domba', 'kelinci'],
+    costs: [0, 85, 170],
+    perks: ['Dasar', '+25% hasil & atap nyaman', '+50% hasil, lentera & panen ganda']
+  },
+  {
+    id: 'dapur_olahan',
+    name: 'Rumah Olah & Gudang',
+    icon: '🧀',
+    species: [],
+    costs: [0, 90, 180],
+    perks: ['2 slot olah', '3 slot olah • +30% cepat', '4 slot olah • +60% cepat']
+  }
+];
+
+// ===== FASE 4: MUSIM, CUACA, WAKTU & 9 WILAYAH DUNIA TERBUKA =====
+
+export const SEASONS = [
+  {
+    key: 'semi',
+    label: 'Semi',
+    icon: '🌸',
+    skyTint: 0x9bd7f2,
+    groundTint: 0x6ea84b,
+    cropMult: 1.15,
+    weights: { cerah: 4, berawan: 3, hujan: 2, berangin: 1 }
+  },
+  {
+    key: 'panas',
+    label: 'Panas',
+    icon: '☀️',
+    skyTint: 0x7ecbf7,
+    groundTint: 0x7ab044,
+    cropMult: 1.0,
+    weights: { cerah: 5, berawan: 2, berangin: 2, hujan_deras: 1 }
+  },
+  {
+    key: 'gugur',
+    label: 'Gugur',
+    icon: '🍂',
+    skyTint: 0xc7d8e8,
+    groundTint: 0x969a42,
+    cropMult: 0.95,
+    weights: { berawan: 3, berangin: 3, berkabut: 2, hujan: 2 }
+  },
+  {
+    key: 'dingin',
+    label: 'Dingin',
+    icon: '❄️',
+    skyTint: 0xc8dced,
+    groundTint: 0x9cb3a6,
+    cropMult: 0.85,
+    weights: { bersalju: 4, berkabut: 3, berawan: 2, cerah: 1 }
+  }
+];
+
+export const WEATHERS = [
+  { key: 'cerah', label: 'Cerah', icon: '☀️' },
+  { key: 'berawan', label: 'Berawan', icon: '⛅' },
+  { key: 'hujan', label: 'Hujan', icon: '🌧️' },
+  { key: 'hujan_deras', label: 'Hujan Deras', icon: '⛈️' },
+  { key: 'berkabut', label: 'Berkabut', icon: '🌫️' },
+  { key: 'berangin', label: 'Berangin', icon: '💨' },
+  { key: 'bersalju', label: 'Bersalju', icon: '❄️' }
+];
+
+export const WEATHER_MAP = Object.fromEntries(WEATHERS.map((w) => [w.key, w]));
+
+export const REGIONS = [
+  {
+    id: 'green_valley',
+    name: 'Lembah Hijau',
+    icon: '🏡',
+    x: 0,
+    z: 0,
+    radius: 22,
+    spawn: { x: -0.6, z: -1.2 },
+    mapPos: { x: 50, y: 50 },
+    defaultUnlocked: true,
+    unlockLevel: 1,
+    cost: 0,
+    desc: 'Peternakan utama dengan 8 kandang hewan, lahan tanam, dan Rumah Olah.',
+    resources: 'Ternak, Tanaman, Rumah Olah'
+  },
+  {
+    id: 'little_village',
+    name: 'Desa Kecil',
+    icon: '🏘️',
+    x: -28,
+    z: -8,
+    radius: 19,
+    spawn: { x: -20, z: -3.5 },
+    mapPos: { x: 18, y: 46 },
+    defaultUnlocked: true,
+    unlockLevel: 1,
+    cost: 0,
+    desc: 'Rumah warga dan Balai Desa untuk belajar empati dan cerita desa.',
+    resources: 'Balai Desa, Dilema Warga'
+  },
+  {
+    id: 'sunny_market',
+    name: 'Pasar Cerah',
+    icon: '🏪',
+    x: -18,
+    z: 26,
+    radius: 19,
+    spawn: { x: -13, z: 20 },
+    mapPos: { x: 26, y: 78 },
+    defaultUnlocked: true,
+    unlockLevel: 1,
+    cost: 0,
+    sellBonus: 0.15,
+    desc: 'Warung Koperasi dan pasar ramai. Bonus +15% harga jual hasil panen & olahan!',
+    resources: 'Toko Benih, Adopsi, Bonus Jual +15%'
+  },
+  {
+    id: 'windy_hill',
+    name: 'Bukit Berangin',
+    icon: '🌬️',
+    x: 2,
+    z: -32,
+    radius: 19,
+    spawn: { x: 2, z: -22 },
+    mapPos: { x: 52, y: 18 },
+    defaultUnlocked: true,
+    unlockLevel: 1,
+    cost: 0,
+    desc: 'Perbukitan sejuk dengan Pos drh. Sari dan kincir angin yang berputar.',
+    resources: 'Klinik drh. Sari, Radio Edukasi'
+  },
+  {
+    id: 'blue_lake',
+    name: 'Danau Biru',
+    icon: '🌊',
+    x: 34,
+    z: -28,
+    radius: 20,
+    spawn: { x: 28, z: -22 },
+    mapPos: { x: 80, y: 20 },
+    defaultUnlocked: false,
+    unlockLevel: 1,
+    cost: 40,
+    desc: 'Danau jernih dan dermaga kayu untuk mengambil air bersih serta kangkung.',
+    resources: 'Air Sumur Jernih, Kangkung Segar'
+  },
+  {
+    id: 'flower_garden',
+    name: 'Taman Bunga',
+    icon: '🌸',
+    x: 10,
+    z: 38,
+    radius: 19,
+    spawn: { x: 8, z: 31 },
+    mapPos: { x: 58, y: 84 },
+    defaultUnlocked: false,
+    unlockLevel: 1,
+    cost: 45,
+    desc: 'Taman bunga warna-warni dengan gazebo untuk memetik buah berry dan benih.',
+    resources: 'Buah Berry Segar, Benih Buah'
+  },
+  {
+    id: 'golden_forest',
+    name: 'Hutan Emas',
+    icon: '🍂',
+    x: 36,
+    z: 28,
+    radius: 20,
+    spawn: { x: 30, z: 22 },
+    mapPos: { x: 82, y: 78 },
+    defaultUnlocked: false,
+    unlockLevel: 2,
+    cost: 65,
+    desc: 'Hutan rindang bernuansa keemasan kaya buah liar, jagung, dan rumput.',
+    resources: 'Buah Segar, Benih Gandum, Rumput'
+  },
+  {
+    id: 'snow_valley',
+    name: 'Lembah Salju',
+    icon: '❄️',
+    x: -38,
+    z: -34,
+    radius: 21,
+    spawn: { x: -30, z: -28 },
+    mapPos: { x: 18, y: 16 },
+    defaultUnlocked: false,
+    unlockLevel: 2,
+    cost: 80,
+    desc: 'Lembah bersalju tenang dengan pondok kayu dan mata air pegunungan segar.',
+    resources: 'Air Jernih, Vitamin Ternak'
+  },
+  {
+    id: 'harbor_town',
+    name: 'Kota Pelabuhan',
+    icon: '⚓',
+    x: 48,
+    z: 0,
+    radius: 21,
+    spawn: { x: 40, z: 0 },
+    mapPos: { x: 88, y: 50 },
+    defaultUnlocked: false,
+    unlockLevel: 3,
+    cost: 100,
+    sellBonus: 0.25,
+    desc: 'Dermaga laut dengan mercusuar & kapal. Bonus +25% harga jual barang olahan!',
+    resources: 'Pasar Ekspor Olahan (+25%)'
+  }
+];
+
+export const REGION_MAP = Object.fromEntries(REGIONS.map((r) => [r.id, r]));
+

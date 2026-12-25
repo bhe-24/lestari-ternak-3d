@@ -5,12 +5,23 @@ import {
   ITEM_MAP,
   SPECIES_INFO,
   TRAIT_KEYS,
-  growthInfo
+  growthInfo,
+  CROPS,
+  CROP_MAP,
+  PRODUCT_MAP,
+  RECIPES,
+  BUILDING_UPGRADES,
+  SEASONS,
+  WEATHER_MAP,
+  REGIONS,
+  REGION_MAP
 } from '../data/content.js';
 import { DEFAULT_CHARACTER } from '../scene/CharacterModel.js';
 import { audio, DEFAULT_AUDIO_SETTINGS } from './AudioManager.js';
 
 const STORAGE_KEY = 'lestari_ternak_3d_v1';
+const DAY_SECONDS = 120; // ~2 menit per siklus 24 jam santai (0.0 = 06:00 pagi)
+const DEFAULT_UNLOCKED_REGIONS = ['green_valley', 'little_village', 'sunny_market', 'windy_hill'];
 
 function mergeAudioSettings(base, partial) {
   return {
@@ -35,7 +46,51 @@ function hashStr(s) {
   return Math.abs(h);
 }
 
-const DAY_SECONDS = 95;
+function makeStarterPlots() {
+  return [
+    { id: 'plot-0', state: 'planted', cropId: 'gandum', growth: 0.65, moisture: 75, watered: true, fertilized: false, hasWeeds: false },
+    { id: 'plot-1', state: 'tilled', cropId: null, growth: 0, moisture: 0, watered: false, fertilized: false, hasWeeds: false },
+    { id: 'plot-2', state: 'tilled', cropId: null, growth: 0, moisture: 0, watered: false, fertilized: false, hasWeeds: false },
+    { id: 'plot-3', state: 'untilled', cropId: null, growth: 0, moisture: 0, watered: false, fertilized: false, hasWeeds: false },
+    { id: 'plot-4', state: 'untilled', cropId: null, growth: 0, moisture: 0, watered: false, fertilized: false, hasWeeds: false },
+    { id: 'plot-5', state: 'untilled', cropId: null, growth: 0, moisture: 0, watered: false, fertilized: false, hasWeeds: false }
+  ];
+}
+
+function defaultUpgrades() {
+  return {
+    kandang_unggas: 1,
+    kandang_besar: 1,
+    kandang_kecil: 1,
+    dapur_olahan: 1
+  };
+}
+
+function defaultWorld() {
+  return {
+    weather: 'cerah',
+    weatherTimer: 55,
+    seasonIndex: 0,
+    unlockedRegions: [...DEFAULT_UNLOCKED_REGIONS],
+    currentRegion: 'green_valley',
+    stationCooldowns: {}
+  };
+}
+
+function pickWeightedWeather(season, regionId) {
+  if (regionId === 'snow_valley') {
+    return Math.random() < 0.65 ? 'bersalju' : 'berkabut';
+  }
+  const weights = season?.weights || { cerah: 1 };
+  const entries = Object.entries(weights);
+  const total = entries.reduce((acc, [, w]) => acc + w, 0);
+  let r = Math.random() * total;
+  for (const [k, w] of entries) {
+    r -= w;
+    if (r <= 0) return k;
+  }
+  return entries[0][0];
+}
 
 // Mengisi kolom Fase 2 pada data hewan (aman untuk save lama). Save lama dianggap hewan dewasa.
 export function withAnimalDefaults(a) {
@@ -61,13 +116,13 @@ export function withAnimalDefaults(a) {
 
 function makeInitialState() {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     started: false,
     level: 1,
     xp: 0,
     coins: 95,
     day: 1,
-    dayProgress: 0,
+    dayProgress: 0.1, // Mulai sekitar pukul 08:24 pagi yang cerah
     character: { ...DEFAULT_CHARACTER },
     settings: {
       quality: 'medium', // low | medium | high
@@ -87,6 +142,10 @@ function makeInitialState() {
       harvestProgress: 0.45,
       harvestReady: false
     })),
+    plots: makeStarterPlots(),
+    craftingQueue: [],
+    upgrades: defaultUpgrades(),
+    world: defaultWorld(),
     inventory: {
       dedak_segar: 3,
       jagung_pipil: 2,
@@ -97,6 +156,15 @@ function makeInitialState() {
       air_sumur: 4,
       vitamin_ternak: 1,
       penawar_racun: 2,
+      // Starter Phase 3 seeds & sample produce for immediate crafting/planting
+      benih_gandum: 2,
+      benih_buah: 2,
+      benih_wortel: 2,
+      benih_jagung: 1,
+      benih_rumput: 1,
+      susu_murni: 1,
+      telur_segar: 2,
+      gandum: 1,
       // Hazardous items included sparingly so players learn to READ labels carefully!
       jagung_berjamur: 1,
       rumput_pestisida: 1,
@@ -120,7 +188,7 @@ function makeInitialState() {
       {
         day: 1,
         type: 'info',
-        text: 'Selamat datang, Peternak! Rawat seluruh ternak di peternakanmu dengan penuh kasih sayang serta baca setiap label pakan dengan teliti.'
+        text: 'Selamat datang, Peternak! Rawat seluruh ternak, kelola lahan & Rumah Olah, serta jelajahi 9 wilayah Nusantara.'
       }
     ],
     missions: {
@@ -160,8 +228,9 @@ export class GameEngine {
         audio: mergeAudioSettings(DEFAULT_AUDIO_SETTINGS, parsed.settings?.audio)
       };
       parsed.animals.forEach(withAnimalDefaults);
+      parsed.inventory = parsed.inventory || {};
+
       if (!parsed.schemaVersion || parsed.schemaVersion < 2) {
-        parsed.inventory = parsed.inventory || {};
         INITIAL_ANIMALS.forEach((starter) => {
           const hasSpecies = parsed.animals.some((a) => a.species === starter.species);
           if (!hasSpecies) {
@@ -182,8 +251,48 @@ export class GameEngine {
         });
         parsed.inventory.wortel_segar = Math.max(parsed.inventory.wortel_segar || 0, 2);
         parsed.inventory.kangkung_air = Math.max(parsed.inventory.kangkung_air || 0, 2);
-        parsed.schemaVersion = 2;
       }
+
+      if (!parsed.schemaVersion || parsed.schemaVersion < 3) {
+        if (!Array.isArray(parsed.plots) || parsed.plots.length < 6) {
+          parsed.plots = makeStarterPlots();
+        }
+        if (!Array.isArray(parsed.craftingQueue)) {
+          parsed.craftingQueue = [];
+        }
+        parsed.upgrades = { ...defaultUpgrades(), ...(parsed.upgrades || {}) };
+        parsed.world = {
+          ...defaultWorld(),
+          ...(parsed.world || {}),
+          unlockedRegions: Array.isArray(parsed.world?.unlockedRegions)
+            ? [...new Set([...DEFAULT_UNLOCKED_REGIONS, ...parsed.world.unlockedRegions])]
+            : [...DEFAULT_UNLOCKED_REGIONS],
+          stationCooldowns: parsed.world?.stationCooldowns || {}
+        };
+        const starterGrants = {
+          benih_gandum: 2,
+          benih_buah: 2,
+          benih_wortel: 2,
+          benih_jagung: 1,
+          susu_murni: 1,
+          telur_segar: 2
+        };
+        Object.entries(starterGrants).forEach(([k, v]) => {
+          parsed.inventory[k] = Math.max(parsed.inventory[k] || 0, v);
+        });
+        parsed.schemaVersion = 3;
+      }
+
+      // Defensive hydration
+      parsed.plots = Array.isArray(parsed.plots) && parsed.plots.length === 6 ? parsed.plots : makeStarterPlots();
+      parsed.craftingQueue = Array.isArray(parsed.craftingQueue) ? parsed.craftingQueue : [];
+      parsed.upgrades = { ...defaultUpgrades(), ...(parsed.upgrades || {}) };
+      parsed.world = {
+        ...defaultWorld(),
+        ...(parsed.world || {}),
+        unlockedRegions: Array.isArray(parsed.world?.unlockedRegions) ? parsed.world.unlockedRegions : [...DEFAULT_UNLOCKED_REGIONS],
+        stationCooldowns: parsed.world?.stationCooldowns || {}
+      };
       return parsed;
     } catch {
       return null;
@@ -286,20 +395,76 @@ export class GameEngine {
     }
   }
 
-  _tick(dt) {
-    if (!this.state.started || this.paused || this.modalOpen) return;
+  _getBuildingLevelForSpecies(species) {
+    const b = BUILDING_UPGRADES.find((u) => u.species.includes(species));
+    if (!b) return 1;
+    return this.state.upgrades?.[b.id] || 1;
+  }
 
-    this.state.dayProgress += dt / 95;
+  _tick(dt) {
+    if (!this.state.started || this.paused) return;
+
+    // --- Fase 3: Antrean Pengolahan (tetap berjalan saat modal Tas dibuka agar progres live) ---
+    const dapurLvl = this.state.upgrades?.dapur_olahan || 1;
+    const craftSpeed = 1 + (dapurLvl - 1) * 0.3;
+    let craftProgressed = false;
+    (this.state.craftingQueue || []).forEach((job) => {
+      if (job.ready) return;
+      job.progress = Math.min(job.duration, job.progress + dt * craftSpeed);
+      craftProgressed = true;
+      if (job.progress >= job.duration) {
+        job.ready = true;
+        audio.play('craft');
+        this.logJournal(`${job.name} selesai diolah di Rumah Olah! Ambil di Tas.`, 'good');
+        if (this.callbacks.onCraftReady) this.callbacks.onCraftReady(job);
+      }
+    });
+
+    if (this.modalOpen) {
+      if (craftProgressed) this._emit();
+      return;
+    }
+
+    // --- Waktu, Musim, & Cuaca ---
+    const wState = this.state.world;
+    this.state.dayProgress += dt / DAY_SECONDS;
     if (this.state.dayProgress >= 1) {
       this.state.dayProgress = 0;
       this.state.day += 1;
-      this.logJournal(`Hari ke-${this.state.day} dimulai di peternakan Nusantara.`, 'info');
+      const newSeasonIdx = Math.floor((this.state.day - 1) / 5) % SEASONS.length;
+      if (newSeasonIdx !== wState.seasonIndex) {
+        wState.seasonIndex = newSeasonIdx;
+        const s = SEASONS[newSeasonIdx];
+        this.logJournal(`Musim berganti menjadi Musim ${s.label} ${s.icon}!`, 'info');
+      } else {
+        this.logJournal(`Hari ke-${this.state.day} dimulai di peternakan Nusantara.`, 'info');
+      }
     }
 
-    let changed = false;
+    const season = SEASONS[wState.seasonIndex || 0] || SEASONS[0];
+    wState.weatherTimer = (wState.weatherTimer ?? 55) - dt;
+    if (wState.weatherTimer <= 0) {
+      const nextW = pickWeightedWeather(season, wState.currentRegion);
+      wState.weatherTimer = 48 + Math.random() * 32;
+      if (nextW !== wState.weather) {
+        wState.weather = nextW;
+        const wi = WEATHER_MAP[nextW] || WEATHER_MAP.cerah;
+        this.logJournal(`Cuaca berubah menjadi ${wi.label} ${wi.icon}.`, 'info');
+        if (this.callbacks.onWeatherChange) this.callbacks.onWeatherChange(nextW);
+      }
+    }
+
+    const isRain = wState.weather === 'hujan' || wState.weather === 'hujan_deras';
+    const timeInfo = this.getTimeInfo();
+    const isNight = timeInfo.phase === 'malam';
+
+    let changed = true;
     this.state.animals.forEach((a) => {
       if (a.status === 'dead') return;
-      changed = true;
+
+      const bLvl = this._getBuildingLevelForSpecies(a.species);
+      const cleanKeep = 1 - (bLvl - 1) * 0.2;
+      const prodMult = 1 + (bLvl - 1) * 0.25;
 
       // Gentle decay so Peternak can explore, read & listen calmly
       a.hunger = clamp(a.hunger - 0.14 * dt);
@@ -310,8 +475,9 @@ export class GameEngine {
       const growMult = a.hunger > 35 && a.hydration > 35 && a.health > 40 ? 1 : 0.35;
       a.ageDays += (dt / DAY_SECONDS) * growMult;
       const sleeping = a.activity === 'sleep';
-      a.energy = clamp(a.energy + (sleeping ? 0.55 : -0.05) * dt);
-      a.cleanliness = clamp(a.cleanliness - (sleeping ? 0.02 : 0.045) * dt);
+      const energyDelta = sleeping ? (isNight ? 0.78 : 0.55) : (isNight ? -0.02 : -0.05);
+      a.energy = clamp(a.energy + energyDelta * dt);
+      a.cleanliness = clamp(a.cleanliness - (sleeping ? 0.02 : 0.045) * cleanKeep * dt);
       if (a.hunger < 25) a.weight = clamp(a.weight - 0.05 * dt);
       else if (a.hunger > 55) a.weight = clamp(a.weight + Math.sign(58 - a.weight) * Math.min(0.012 * dt, Math.abs(58 - a.weight)));
       const comfortTarget = a.cleanliness * 0.4 + a.calmness * 0.3 + a.energy * 0.3;
@@ -339,7 +505,7 @@ export class GameEngine {
         } else if (a.hunger > 50 && a.hydration > 50 && a.calmness > 45 && a.cleanliness > 20) {
           a.health = clamp(a.health + 0.35 * dt);
           if (!a.harvestReady && grown.stage === 'adult') {
-            a.harvestProgress += 0.024 * dt;
+            a.harvestProgress += 0.024 * prodMult * dt;
             if (a.harvestProgress >= 1) {
               a.harvestProgress = 1;
               a.harvestReady = true;
@@ -367,6 +533,35 @@ export class GameEngine {
         this.logJournal(`${a.name} telah tiada. Penyebab: ${a.deathReason}`, 'danger');
         audio.play('death');
         if (this.callbacks.onAnimalDied) this.callbacks.onAnimalDied(a);
+      }
+    });
+
+    // --- Fase 3: Pertumbuhan Tanaman (Plots) ---
+    const moistDrain = isRain ? 0 : season.key === 'panas' ? 1.8 : 1.05;
+    (this.state.plots || []).forEach((p) => {
+      if (p.state === 'planted' && p.cropId) {
+        const crop = CROP_MAP[p.cropId];
+        if (!crop) return;
+        if (isRain) {
+          p.watered = true;
+          p.moisture = 100;
+        } else {
+          p.moisture = clamp((p.moisture || 0) - moistDrain * dt);
+          if (p.moisture <= 5) p.watered = false;
+        }
+        if (!p.hasWeeds && p.growth > 0.15 && p.growth < 0.85 && Math.random() < 0.008 * dt) {
+          p.hasWeeds = true;
+        }
+        const rate = (1 / crop.growSeconds)
+          * season.cropMult
+          * (p.watered ? 1.0 : 0.25)
+          * (p.fertilized ? 1.45 : 1.0)
+          * (p.hasWeeds ? 0.65 : 1.0);
+        p.growth = Math.min(1, p.growth + rate * dt);
+        if (p.growth >= 1) {
+          p.state = 'ready';
+          this.logJournal(`Tanaman ${crop.name} siap dipanen!`, 'good');
+        }
       }
     });
 
@@ -539,18 +734,31 @@ export class GameEngine {
     const animal = this.state.animals.find((a) => a.id === animalId);
     if (!animal || animal.status === 'dead' || !animal.harvestReady) return null;
     const info = SPECIES_INFO[animal.species];
+    const bLvl = this._getBuildingLevelForSpecies(animal.species);
     animal.harvestReady = false;
     animal.harvestProgress = 0;
-    this._hist(animal, `Panen ${info.produceName}.`);
-    this.state.coins += info.produceValue;
     this.state.stats.harvestCount += 1;
     this.addXP(20);
-    this.logJournal(`Panen ${info.produceName} dari ${animal.name}: +${info.produceValue} koin!`, 'good');
     audio.play('harvest');
     if (this.callbacks.onCareEffect) this.callbacks.onCareEffect(animal.id, 'levelup');
+
+    if (info.produceId) {
+      const qty = bLvl >= 3 && Math.random() < 0.4 ? 2 : 1;
+      this.state.inventory[info.produceId] = (this.state.inventory[info.produceId] || 0) + qty;
+      this._hist(animal, `Panen ${qty}x ${info.produceName}.`);
+      this.logJournal(`Panen ${qty}x ${info.produceName} dari ${animal.name} — tersimpan di Tas!`, 'good');
+      this.save();
+      this._emit();
+      return `Memanen ${qty}x ${info.produceName}! Masuk ke 🎒 Tas untuk diolah/dijual. (+20 XP)`;
+    }
+
+    const coinReward = Math.round(info.produceValue * (1 + (bLvl - 1) * 0.25));
+    this.state.coins += coinReward;
+    this._hist(animal, `Menghasilkan ${info.produceName} (+${coinReward} koin).`);
+    this.logJournal(`Panen ${info.produceName} dari ${animal.name}: +${coinReward} koin!`, 'good');
     this.save();
     this._emit();
-    return `Berhasil memanen ${info.produceName}! (+${info.produceValue} koin, +20 XP)`;
+    return `Berhasil memanen ${info.produceName}! (+${coinReward} koin, +20 XP)`;
   }
 
   buyItem(itemId, qty = 1) {
@@ -727,6 +935,337 @@ export class GameEngine {
     this.save();
     this._emit();
     return { ok: true, message: 'Berhasil memetik +1 Rumput Gajah Muda & +1 Jagung Pipil Kering! (+12 XP)' };
+  }
+
+  // ===== FASE 3: PERTANIAN, BENIH, PENGOLAHAN, PENJUALAN & UPGRADE =====
+
+  tillPlot(plotId) {
+    const p = this.state.plots.find((x) => x.id === plotId);
+    if (!p || p.state !== 'untilled') return { ok: false, message: 'Lahan ini sudah diolah.' };
+    p.state = 'tilled';
+    p.hasWeeds = false;
+    p.moisture = 20;
+    this.addXP(6);
+    audio.play('hoe');
+    if (this.callbacks.onPlotAction) this.callbacks.onPlotAction(plotId, 'till');
+    this.save();
+    this._emit();
+    return { ok: true, message: 'Tanah selesai dicangkul! Pilih benih untuk ditanam.' };
+  }
+
+  plantPlot(plotId, cropId) {
+    const p = this.state.plots.find((x) => x.id === plotId);
+    const crop = CROP_MAP[cropId];
+    if (!p || !crop) return { ok: false, message: 'Lahan atau benih tidak valid.' };
+    if (p.state !== 'tilled') return { ok: false, message: 'Olah tanah terlebih dahulu sebelum menanam.' };
+    if ((this.state.inventory[crop.seedId] || 0) <= 0) {
+      return { ok: false, message: `${crop.seedName} habis. Beli di Toko Benih!` };
+    }
+    this.state.inventory[crop.seedId] -= 1;
+    p.state = 'planted';
+    p.cropId = crop.id;
+    p.growth = 0.04;
+    p.fertilized = false;
+    p.hasWeeds = false;
+    const isRain = this.state.world.weather === 'hujan' || this.state.world.weather === 'hujan_deras';
+    p.watered = isRain;
+    p.moisture = isRain ? 100 : 25;
+    this.addXP(8);
+    audio.play('plant');
+    if (this.callbacks.onPlotAction) this.callbacks.onPlotAction(plotId, 'plant');
+    this.save();
+    this._emit();
+    return { ok: true, message: `Menanam ${crop.name}! ${isRain ? 'Air hujan langsung menyiram.' : 'Jangan lupa disiram.'}` };
+  }
+
+  waterPlot(plotId) {
+    const p = this.state.plots.find((x) => x.id === plotId);
+    if (!p || p.state !== 'planted') return { ok: false, message: 'Tidak ada tanaman untuk disiram.' };
+    p.watered = true;
+    p.moisture = 100;
+    this.addXP(5);
+    audio.play('water');
+    if (this.callbacks.onPlotAction) this.callbacks.onPlotAction(plotId, 'water');
+    this.save();
+    this._emit();
+    return { ok: true, message: 'Tanaman disiram hingga segar!' };
+  }
+
+  tendPlot(plotId) {
+    const p = this.state.plots.find((x) => x.id === plotId);
+    if (!p || p.state !== 'planted') return { ok: false, message: 'Tidak ada tanaman aktif di petak ini.' };
+    const msgs = [];
+    if (p.hasWeeds) {
+      p.hasWeeds = false;
+      msgs.push('gulma dibersihkan');
+      this.addXP(5);
+    }
+    if (!p.fertilized) {
+      if ((this.state.inventory.pupuk_organik || 0) > 0) {
+        this.state.inventory.pupuk_organik -= 1;
+        p.fertilized = true;
+        msgs.push('diberi Pupuk Organik (+45% cepat)');
+        this.addXP(7);
+      } else if ((this.state.inventory.kompos_kelinci || 0) > 0) {
+        this.state.inventory.kompos_kelinci -= 1;
+        p.fertilized = true;
+        msgs.push('diberi Kompos Kelinci (+45% cepat)');
+        this.addXP(7);
+      }
+    }
+    if (msgs.length === 0) return { ok: false, message: 'Tanaman sudah bersih & terawat (stok pupuk kosong).' };
+    audio.play('plant');
+    if (this.callbacks.onPlotAction) this.callbacks.onPlotAction(plotId, 'tend');
+    this.save();
+    this._emit();
+    return { ok: true, message: `Tanaman dirawat: ${msgs.join(', ')}.` };
+  }
+
+  harvestPlot(plotId) {
+    const p = this.state.plots.find((x) => x.id === plotId);
+    if (!p || p.state !== 'ready' || !p.cropId) return { ok: false, message: 'Tanaman belum siap panen.' };
+    const crop = CROP_MAP[p.cropId];
+    const qty = crop.yieldQty + (p.fertilized ? 1 : 0);
+    this.state.inventory[crop.produceId] = (this.state.inventory[crop.produceId] || 0) + qty;
+    this.state.stats.harvestCount += 1;
+    p.state = 'tilled';
+    p.cropId = null;
+    p.growth = 0;
+    p.watered = false;
+    p.moisture = 20;
+    p.fertilized = false;
+    p.hasWeeds = false;
+    this.addXP(16);
+    this.logJournal(`Panen ${qty}x ${crop.name} dari lahan pertanian!`, 'good');
+    audio.play('harvest');
+    if (this.callbacks.onPlotAction) this.callbacks.onPlotAction(plotId, 'harvest');
+    this.save();
+    this._emit();
+    return { ok: true, message: `Panen ${qty}x ${crop.name}! Masuk ke 🎒 Tas. (+16 XP)` };
+  }
+
+  buySeed(cropId, qty = 1) {
+    const crop = CROP_MAP[cropId];
+    if (!crop) return { ok: false, message: 'Benih tidak ditemukan.' };
+    const total = crop.seedCost * qty;
+    if (this.state.coins < total) return { ok: false, message: 'Koin belum cukup untuk membeli benih.' };
+    this.state.coins -= total;
+    this.state.inventory[crop.seedId] = (this.state.inventory[crop.seedId] || 0) + qty;
+    audio.play('coin');
+    this.save();
+    this._emit();
+    return { ok: true, message: `Membeli ${qty}x ${crop.seedName}.` };
+  }
+
+  getSellUnitPrice(itemId) {
+    const prod = PRODUCT_MAP[itemId];
+    if (!prod) return 0;
+    const region = this.state.world?.currentRegion || 'green_valley';
+    let mult = 1.0;
+    if (region === 'sunny_market') mult = 1.15;
+    else if (region === 'harbor_town' && prod.category === 'olahan') mult = 1.25;
+    else if (region === 'harbor_town') mult = 1.1;
+    return Math.round(prod.sellPrice * mult);
+  }
+
+  sellItem(itemId, qty = 1) {
+    const prod = PRODUCT_MAP[itemId];
+    if (!prod) return { ok: false, message: 'Barang ini tidak dapat dijual.' };
+    const have = this.state.inventory[itemId] || 0;
+    const sellQty = Math.min(have, Math.max(1, qty));
+    if (sellQty <= 0) return { ok: false, message: 'Stok kosong.' };
+    const unit = this.getSellUnitPrice(itemId);
+    const total = unit * sellQty;
+    this.state.inventory[itemId] = have - sellQty;
+    this.state.coins += total;
+    audio.play('coin');
+    this.logJournal(`Menjual ${sellQty}x ${prod.name} seharga +${total} koin.`, 'good');
+    this.save();
+    this._emit();
+    return { ok: true, message: `Terjual ${sellQty}x ${prod.name} (+${total} koin)!` };
+  }
+
+  getRecipeIngredientMatch(recipe) {
+    const inv = this.state.inventory;
+    const chosen = [];
+    let ok = true;
+    for (const inp of recipe.inputs) {
+      let avail = 0;
+      inp.anyOf.forEach((id) => { avail += (inv[id] || 0); });
+      if (avail < inp.qty) ok = false;
+      chosen.push({ ...inp, avail });
+    }
+    return { ok, inputs: chosen };
+  }
+
+  startCraft(recipeId) {
+    const rec = RECIPES.find((r) => r.id === recipeId);
+    if (!rec) return { ok: false, message: 'Resep tidak ditemukan.' };
+    const dapurLvl = this.state.upgrades?.dapur_olahan || 1;
+    const maxSlots = 1 + dapurLvl; // 2 -> 3 -> 4
+    if (this.state.craftingQueue.length >= maxSlots) {
+      return { ok: false, message: `Slot pengolahan penuh (${maxSlots}/${maxSlots}). Tingkatkan Rumah Olah atau ambil hasil yang selesai!` };
+    }
+    const match = this.getRecipeIngredientMatch(rec);
+    if (!match.ok) return { ok: false, message: 'Bahan belum cukup untuk mengolah resep ini.' };
+
+    // Consume ingredients across anyOf list
+    for (const inp of rec.inputs) {
+      let need = inp.qty;
+      for (const id of inp.anyOf) {
+        if (need <= 0) break;
+        const have = this.state.inventory[id] || 0;
+        const take = Math.min(have, need);
+        if (take > 0) {
+          this.state.inventory[id] = have - take;
+          need -= take;
+        }
+      }
+    }
+
+    const job = {
+      id: `job-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      recipeId: rec.id,
+      outputId: rec.outputId,
+      name: rec.name,
+      icon: rec.icon,
+      duration: rec.duration,
+      progress: 0,
+      xp: rec.xp,
+      ready: false
+    };
+    this.state.craftingQueue.push(job);
+    audio.play('tool');
+    this.save();
+    this._emit();
+    return { ok: true, message: `Mulai mengolah ${rec.name} (${rec.duration} dtk)...` };
+  }
+
+  collectCraft(jobId) {
+    const idx = this.state.craftingQueue.findIndex((j) => j.id === jobId);
+    if (idx === -1) return { ok: false, message: 'Antrean tidak ditemukan.' };
+    const job = this.state.craftingQueue[idx];
+    if (!job.ready) return { ok: false, message: 'Masih dalam proses pengolahan.' };
+    this.state.craftingQueue.splice(idx, 1);
+    this.state.inventory[job.outputId] = (this.state.inventory[job.outputId] || 0) + 1;
+    this.addXP(job.xp || 15);
+    audio.play('harvest');
+    this.logJournal(`Mengambil 1x ${job.name} dari Rumah Olah!`, 'good');
+    this.save();
+    this._emit();
+    return { ok: true, message: `Berhasil mengambil 1x ${job.name}! (+${job.xp || 15} XP)` };
+  }
+
+  upgradeBuilding(buildingId) {
+    const b = BUILDING_UPGRADES.find((x) => x.id === buildingId);
+    if (!b) return { ok: false, message: 'Bangunan tidak ditemukan.' };
+    const cur = this.state.upgrades?.[buildingId] || 1;
+    if (cur >= 3) return { ok: false, message: `${b.name} sudah mencapai level maksimal!` };
+    const cost = b.costs[cur];
+    if (this.state.coins < cost) return { ok: false, message: `Koin belum cukup (butuh ${cost} koin).` };
+    this.state.coins -= cost;
+    this.state.upgrades[buildingId] = cur + 1;
+    this.addXP(30);
+    audio.play('levelup');
+    this.logJournal(`Meningkatkan ${b.name} ke Level ${cur + 1}!`, 'levelup');
+    if (this.callbacks.onUpgradeChange) this.callbacks.onUpgradeChange(this.state.upgrades);
+    this.save();
+    this._emit();
+    return { ok: true, message: `${b.name} naik ke Level ${cur + 1}! (+30 XP)` };
+  }
+
+  // ===== FASE 4: WAKTU, MUSIM, CUACA & 9 WILAYAH =====
+
+  getTimeInfo() {
+    const p = this.state.dayProgress || 0;
+    const totalHours = (6 + p * 24) % 24;
+    const hour = Math.floor(totalHours);
+    const minute = Math.floor((totalHours - hour) * 60);
+    const clockStr = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+    if (hour >= 5 && hour < 11) return { hour, minute, clockStr, phase: 'pagi', label: 'Pagi', icon: '🌅' };
+    if (hour >= 11 && hour < 15) return { hour, minute, clockStr, phase: 'siang', label: 'Siang', icon: '☀️' };
+    if (hour >= 15 && hour < 19) return { hour, minute, clockStr, phase: 'sore', label: 'Sore', icon: '🌇' };
+    return { hour, minute, clockStr, phase: 'malam', label: 'Malam', icon: '🌙' };
+  }
+
+  getSeasonInfo() {
+    return SEASONS[this.state.world?.seasonIndex || 0] || SEASONS[0];
+  }
+
+  getWeatherInfo() {
+    const key = this.state.world?.weather || 'cerah';
+    return WEATHER_MAP[key] || WEATHER_MAP.cerah;
+  }
+
+  getRegionInfo(regionId) {
+    return REGION_MAP[regionId] || REGION_MAP.green_valley;
+  }
+
+  isRegionUnlocked(regionId) {
+    const r = REGION_MAP[regionId];
+    if (!r) return false;
+    if (r.defaultUnlocked) return true;
+    return (this.state.world?.unlockedRegions || []).includes(regionId);
+  }
+
+  unlockRegion(regionId) {
+    const r = REGION_MAP[regionId];
+    if (!r) return { ok: false, message: 'Wilayah tidak ditemukan.' };
+    if (this.isRegionUnlocked(regionId)) return { ok: true, message: `${r.name} sudah terbuka.` };
+    if (this.state.level < r.unlockLevel) {
+      return { ok: false, message: `Terbuka di Level ${r.unlockLevel}.` };
+    }
+    if (this.state.coins < r.cost) {
+      return { ok: false, message: `Koin belum cukup (butuh ${r.cost} koin).` };
+    }
+    this.state.coins -= r.cost;
+    if (!this.state.world.unlockedRegions.includes(regionId)) {
+      this.state.world.unlockedRegions.push(regionId);
+    }
+    this.addXP(35);
+    audio.play('levelup');
+    this.logJournal(`Wilayah baru terbuka: ${r.icon} ${r.name}!`, 'levelup');
+    if (this.callbacks.onRegionUnlock) this.callbacks.onRegionUnlock(this.state.world.unlockedRegions);
+    this.save();
+    this._emit();
+    return { ok: true, message: `${r.name} kini terbuka! (+35 XP)` };
+  }
+
+  setCurrentRegion(regionId) {
+    if (!REGION_MAP[regionId]) return;
+    if (this.state.world.currentRegion !== regionId) {
+      this.state.world.currentRegion = regionId;
+      this.save();
+    }
+  }
+
+  forageRegionResource(stationId) {
+    if (stationId === 'kebun_hijauan') return this.forageFreshFeed();
+    const now = Date.now();
+    this.state.world.stationCooldowns = this.state.world.stationCooldowns || {};
+    const until = this.state.world.stationCooldowns[stationId] || 0;
+    if (now < until) {
+      const rem = Math.ceil((until - now) / 1000);
+      return { ok: false, message: `Sumber daya sedang pulih. Tunggu ${rem} detik lagi.` };
+    }
+    const rewards = {
+      dermaga_danau: { inv: { air_sumur: 2, kangkung_air: 1 }, msg: 'Mengambil +2 Air Sumur Jernih & +1 Kangkung Segar dari Danau Biru!' },
+      gazebo_bunga: { inv: { buah_segar: 2, benih_buah: 1 }, msg: 'Memetik +2 Buah Berry Segar & +1 Benih Buah dari Taman Bunga!' },
+      hutan_beri: { inv: { buah_segar: 1, benih_gandum: 1, rumput_gajah: 1 }, msg: 'Menemukan +1 Buah Segar, +1 Benih Gandum & +1 Rumput Gajah di Hutan Emas!' },
+      pondok_salju: { inv: { air_sumur: 2, vitamin_ternak: 1 }, msg: 'Mengambil +2 Air Pegunungan & +1 Vitamin Ternak dari Lembah Salju!' }
+    };
+    const r = rewards[stationId];
+    if (!r) return { ok: false, message: 'Tidak ada sumber daya di lokasi ini.' };
+    this.state.world.stationCooldowns[stationId] = now + 30000;
+    Object.entries(r.inv).forEach(([k, q]) => {
+      this.state.inventory[k] = (this.state.inventory[k] || 0) + q;
+    });
+    this.addXP(14);
+    this.logJournal(r.msg, 'good');
+    audio.play('pickup');
+    this.save();
+    this._emit();
+    return { ok: true, message: `${r.msg} (+14 XP)` };
   }
 
   getActiveMission() {
