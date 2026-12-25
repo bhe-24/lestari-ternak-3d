@@ -4,7 +4,7 @@ import { CHARACTER_OPTIONS } from './scene/CharacterModel.js';
 import { WORLD_STATIONS } from './scene/WorldChunks.js';
 import { GameEngine } from './game/GameEngine.js';
 import { audio } from './game/AudioManager.js';
-import { ITEMS, SPECIES_INFO } from './data/content.js';
+import { ITEMS, SPECIES_INFO, TRAITS, growthInfo } from './data/content.js';
 import { ModalController } from './ui/MiniGames.js';
 
 function esc(str) {
@@ -37,6 +37,7 @@ const modalLayer = document.getElementById('modal-layer');
 const toastLayer = document.getElementById('toast-layer');
 
 let selectedAnimalId = null;
+let renamingAnimalId = null;
 let careTab = 'feed';
 let currentZone = 'Kandang Utama';
 let discoveredZones = new Set(['Kandang Utama']);
@@ -65,6 +66,10 @@ const engine = new GameEngine({
     }
   },
   onCareEffect: (id, particleType) => farmScene?.triggerCareAction(id, particleType),
+  onGrowth: (animal, grown) => {
+    showToast(`🌱 ${animal.name} tumbuh menjadi ${grown.label}!`, 'good');
+    farmScene?.triggerCareAction(animal.id, 'levelup');
+  },
   onPoisoned: (animal, item) => {
     showToast(`PERINGATAN! ${animal.name} KERACUNAN akibat ${item.name}!`, 'danger');
     audio.speakIndonesian(`Peringatan Peternak! ${animal.name} keracunan karena ${item.poisonReason}`);
@@ -86,8 +91,9 @@ farmScene = new FarmScene(canvas, badgeLayer, {
     const animal = engine.state.animals.find((a) => a.id === animalId);
     if (!animal || !engine.state.started) return;
     selectedAnimalId = animalId;
+    renamingAnimalId = null;
     farmScene.selectAnimal(animalId);
-    audio.playAnimalSound(animal.species);
+    farmScene.animalVoice(animalId);
     renderCareSheet(true);
   },
   onProximityChange: (nearby) => {
@@ -143,16 +149,18 @@ function openGuideModal() {
         </div>
       </div>
       <div>
-        <strong style="display:block;font-size:13px;margin-bottom:6px;">Daftar Ternak (Ayam, Sapi, Kerbau)</strong>
+        <strong style="display:block;font-size:13px;margin-bottom:6px;">Daftar Ternak (8 Spesies)</strong>
         <div style="display:flex;flex-direction:column;gap:7px;">
           ${s.animals.map((a) => {
             const sp = SPECIES_INFO[a.species];
+            const gi = growthInfo(a);
+            const tr = TRAITS[a.trait] || TRAITS.calm;
             const st = a.status === 'dead' ? 'Telah Tiada' : a.status === 'poisoned' ? 'KERACUNAN!' : a.harvestReady ? 'Siap Panen ★' : `Sehat ${Math.round(a.health)}%`;
             return `
               <div class="guide-row">
                 <div>
                   <strong>${sp.icon} ${esc(a.name)} (${esc(a.breed)})</strong>
-                  <span>${esc(st)}</span>
+                  <span>${esc(gi.label)} • ${tr.icon} ${esc(tr.label)} • ${esc(st)}</span>
                 </div>
                 <button type="button" class="btn btn-soft" style="min-height:36px;padding:0 12px;font-size:12px;" data-go-animal="${a.id}">Hampiri</button>
               </div>
@@ -257,9 +265,18 @@ function openCharacterCustomizer() {
 
 function openSettingsModal() {
   const s = engine.state.settings;
+  const aCfg = audio.getSettings();
+  const channels = [
+    { key: 'master', label: 'Master', icon: '🔊', muteIcon: '🔇' },
+    { key: 'music', label: 'Musik', icon: '🎵', muteIcon: '🔇' },
+    { key: 'sfx', label: 'Efek Suara', icon: '🔔', muteIcon: '🔕' },
+    { key: 'ambient', label: 'Lingkungan', icon: '🍃', muteIcon: '🔇' },
+    { key: 'voice', label: 'Narasi ID', icon: '🗣️', muteIcon: '🔕' }
+  ];
+
   const body = modals._openShell(
     'Pengaturan Grafis & Audio',
-    'Sesuaikan kualitas 3D agar mulus di smartphone Anda',
+    'Sesuaikan kualitas 3D dan volume tiap saluran audio',
     `
       <div class="opt-group">
         <label>Kualitas Grafis 3D</label>
@@ -277,11 +294,24 @@ function openSettingsModal() {
         </div>
       </div>
       <div class="opt-group">
-        <label>Audio</label>
-        <div class="opt-row">
-          <button type="button" class="choice-pill ${!audio.sfxMuted ? 'active' : ''}" id="set-sfx">Efek Suara: ${audio.sfxMuted ? 'Mati' : 'Aktif'}</button>
-          <button type="button" class="choice-pill ${!audio.voiceMuted ? 'active' : ''}" id="set-voice">Narasi ID: ${audio.voiceMuted ? 'Mati' : 'Aktif'}</button>
+        <label>Saluran Audio & Volume</label>
+        <div class="vol-list">
+          ${channels.map((ch) => {
+            const pct = Math.round((aCfg[ch.key] ?? 0.8) * 100);
+            const muted = !!aCfg.muted[ch.key];
+            return `
+              <div class="vol-row" data-vol-row="${ch.key}">
+                <button type="button" class="vol-mute ${muted ? 'muted' : ''}" data-mute="${ch.key}" aria-label="Bisu ${ch.label}">${muted ? ch.muteIcon : ch.icon}</button>
+                <span class="vol-label">${ch.label}</span>
+                <input type="range" class="vol-slider" min="0" max="100" value="${pct}" data-slider="${ch.key}" aria-label="Volume ${ch.label}" />
+                <span class="vol-pct" data-pct="${ch.key}">${muted ? 'Bisu' : `${pct}%`}</span>
+              </div>
+            `;
+          }).join('')}
         </div>
+      </div>
+      <div class="audio-note">
+        <strong>Catatan Audio (Fase 2):</strong> Suara 8 jenis hewan, langkah kaki, dan suasana alam memakai buffer PCM sintetis lokal (placeholder DSP offline, bukan TTS) agar hemat kuota & tanpa latensi jaringan. Siap diganti langsung dengan rekaman asli.
       </div>
     `
   );
@@ -304,16 +334,49 @@ function openSettingsModal() {
       openSettingsModal();
     });
   });
-  body.querySelector('#set-sfx').addEventListener('click', () => {
-    audio.sfxMuted = !audio.sfxMuted;
+
+  const persistAudio = () => {
+    engine.updateSettings({ audio: audio.getSettings() });
     renderHUD(true);
-    openSettingsModal();
+  };
+
+  body.querySelectorAll('[data-slider]').forEach((sl) => {
+    const key = sl.getAttribute('data-slider');
+    sl.addEventListener('input', () => {
+      const val = Number(sl.value) / 100;
+      const cur = audio.getSettings();
+      const next = { ...cur, [key]: val };
+      if (val > 0 && cur.muted[key]) {
+        next.muted = { ...cur.muted, [key]: false };
+        const muteBtn = body.querySelector(`[data-mute="${key}"]`);
+        const ch = channels.find((c) => c.key === key);
+        if (muteBtn && ch) { muteBtn.classList.remove('muted'); muteBtn.textContent = ch.icon; }
+      }
+      audio.applySettings(next);
+      const pctEl = body.querySelector(`[data-pct="${key}"]`);
+      if (pctEl) pctEl.textContent = next.muted[key] ? 'Bisu' : `${Math.round(val * 100)}%`;
+    });
+    sl.addEventListener('change', () => {
+      persistAudio();
+      if (key === 'sfx' || key === 'master') audio.play('click');
+    });
   });
-  body.querySelector('#set-voice').addEventListener('click', () => {
-    audio.voiceMuted = !audio.voiceMuted;
-    if (audio.voiceMuted) audio.stopSpeaking();
-    renderHUD(true);
-    openSettingsModal();
+
+  body.querySelectorAll('[data-mute]').forEach((mb) => {
+    const key = mb.getAttribute('data-mute');
+    const ch = channels.find((c) => c.key === key);
+    mb.addEventListener('click', () => {
+      const cur = audio.getSettings();
+      const nextMuted = !cur.muted[key];
+      const next = { ...cur, muted: { ...cur.muted, [key]: nextMuted } };
+      audio.applySettings(next);
+      mb.classList.toggle('muted', nextMuted);
+      if (ch) mb.textContent = nextMuted ? ch.muteIcon : ch.icon;
+      const pctEl = body.querySelector(`[data-pct="${key}"]`);
+      if (pctEl) pctEl.textContent = nextMuted ? 'Bisu' : `${Math.round(next[key] * 100)}%`;
+      persistAudio();
+      if (!nextMuted && (key === 'sfx' || key === 'master')) audio.play('click');
+    });
   });
 }
 
@@ -353,7 +416,7 @@ function setupControlsLayer() {
     audio.play('click');
   });
   controlsLayer.querySelector('#btn-jump').addEventListener('click', () => {
-    if (farmScene.jump()) audio.play('click');
+    farmScene.jump();
   });
 
   // Multi-touch-safe virtual analog joystick
@@ -432,6 +495,23 @@ function setupControlsLayer() {
 
 let lastProxSig = '';
 
+const ACT_LABELS = {
+  idle: 'Santai',
+  walk: 'Berjalan',
+  eat: 'Makan',
+  drink: 'Minum',
+  sleep: 'Tidur',
+  alert: 'Waspada',
+  play: 'Bermain',
+  dead: 'Tiada'
+};
+
+function weightLabel(w) {
+  if (w < 36) return 'Kurus';
+  if (w > 78) return 'Gemuk';
+  return 'Ideal';
+}
+
 function renderProximityBar(force = false) {
   if (!engine.state.started || !currentNearby || selectedAnimalId) {
     lastProxSig = '';
@@ -443,10 +523,16 @@ function renderProximityBar(force = false) {
     const a = engine.state.animals.find((x) => x.id === currentNearby.id);
     if (!a) { lastProxSig = ''; proximityLayer.innerHTML = ''; return; }
     const sp = SPECIES_INFO[a.species];
+    const gi = growthInfo(a);
     const isPoison = a.status === 'poisoned';
     const isDead = a.status === 'dead';
-    const stText = isDead ? 'Telah Tiada' : isPoison ? 'KERACUNAN!' : `Sehat ${Math.round(a.health)}% • Kenyang ${Math.round(a.hunger)}%`;
-    const sig = `animal::${a.id}::${a.status}::${a.harvestReady ? 1 : 0}`;
+    const needsBrush = !isDead && (a.cleanliness ?? 80) < 75;
+    const stText = isDead
+      ? 'Telah Tiada'
+      : isPoison
+        ? 'KERACUNAN!'
+        : `${gi.label} • Sehat ${Math.round(a.health)}% • Bersih ${Math.round(a.cleanliness ?? 80)}%`;
+    const sig = `animal::${a.id}::${a.name}::${a.stage}::${a.status}::${needsBrush ? 1 : 0}::${a.harvestReady ? 1 : 0}`;
     if (!force && sig === lastProxSig && proximityLayer.querySelector('#prox-card')) {
       const stEl = proximityLayer.querySelector('[data-prox-status]');
       if (stEl) stEl.textContent = stText;
@@ -461,8 +547,9 @@ function renderProximityBar(force = false) {
           <span data-prox-status>${esc(stText)}</span>
         </div>
         <div class="prox-actions">
-          <button type="button" class="btn btn-primary" id="prox-open-care">🌾 Rawat & Pakan</button>
+          <button type="button" class="btn btn-primary" id="prox-open-care">🌾 Rawat</button>
           ${!isDead ? `<button type="button" class="btn btn-soft" id="prox-pet">💚 Elus</button>` : ''}
+          ${needsBrush ? `<button type="button" class="btn btn-soft" id="prox-brush">🪥 Sikat</button>` : ''}
           ${isPoison ? `<button type="button" class="btn btn-danger" id="prox-rescue">🚨 Tolong!</button>` : ''}
           ${(!isDead && a.harvestReady) ? `<button type="button" class="btn btn-amber" id="prox-harvest">★ Panen</button>` : ''}
         </div>
@@ -470,6 +557,7 @@ function renderProximityBar(force = false) {
     `;
     proximityLayer.querySelector('#prox-open-care').addEventListener('click', () => {
       selectedAnimalId = a.id;
+      renamingAnimalId = null;
       careTab = 'feed';
       farmScene.selectAnimal(a.id);
       renderCareSheet(true);
@@ -477,6 +565,8 @@ function renderProximityBar(force = false) {
     });
     const pet = proximityLayer.querySelector('#prox-pet');
     if (pet) pet.addEventListener('click', () => { const m = engine.petAndCalmAnimal(a.id); if (m) showToast(m, 'good'); });
+    const brush = proximityLayer.querySelector('#prox-brush');
+    if (brush) brush.addEventListener('click', () => { const m = engine.groomAnimal(a.id); if (m) showToast(m, 'good'); });
     const rescue = proximityLayer.querySelector('#prox-rescue');
     if (rescue) rescue.addEventListener('click', () => modals.openEmergency(a.id));
     const harv = proximityLayer.querySelector('#prox-harvest');
@@ -536,15 +626,15 @@ function renderTitleScreen() {
   titleLayer.innerHTML = `
     <div class="title-overlay">
       <div class="title-card">
-        <div class="title-emblem">🐓 🐄 🐃</div>
+        <div class="title-emblem">🐓 🐄 🐃 🐐 🦆 🐑 🐇 🐎</div>
         <h1>Lestari Ternak 3D</h1>
         <p class="title-sub">
           Jelajahi desa peternakan 3D sebagai <strong>Peternak</strong> Nusantara!
-          Gerakkan jarimu untuk berjalan mendekati Ayam, Sapi, Kerbau, perkebunan, hingga pos kesehatan drh. Sari.
+          Rawat 8 jenis hewan ternak 3D dari baru lahir hingga dewasa, jelajahi perkebunan, hingga pos kesehatan drh. Sari.
         </p>
         <div class="title-features">
           <div class="title-feat"><span>🕹️</span><span>Jalan Bebas 3D</span></div>
-          <div class="title-feat"><span>🧠</span><span>5 Level Psikologi</span></div>
+          <div class="title-feat"><span>🐾</span><span>8 Jenis Ternak</span></div>
           <div class="title-feat"><span>📖</span><span>Baca & Simak ID</span></div>
         </div>
         <div class="title-actions">
@@ -636,8 +726,17 @@ function renderHUD(force = false) {
   hudLayer.querySelector('#hud-lvl-pill').addEventListener('click', () => modals.openPsychJournal());
   hudLayer.querySelector('#btn-zoom-out').addEventListener('click', () => farmScene.zoomBy(3.6));
   hudLayer.querySelector('#btn-zoom-in').addEventListener('click', () => farmScene.zoomBy(-3.6));
-  hudLayer.querySelector('#btn-sfx').addEventListener('click', () => { audio.sfxMuted = !audio.sfxMuted; renderHUD(true); });
-  hudLayer.querySelector('#btn-voice').addEventListener('click', () => { audio.voiceMuted = !audio.voiceMuted; if (audio.voiceMuted) audio.stopSpeaking(); renderHUD(true); });
+  hudLayer.querySelector('#btn-sfx').addEventListener('click', () => {
+    audio.sfxMuted = !audio.sfxMuted;
+    engine.updateSettings({ audio: audio.getSettings() });
+    renderHUD(true);
+  });
+  hudLayer.querySelector('#btn-voice').addEventListener('click', () => {
+    audio.voiceMuted = !audio.voiceMuted;
+    if (audio.voiceMuted) audio.stopSpeaking();
+    engine.updateSettings({ audio: audio.getSettings() });
+    renderHUD(true);
+  });
   hudLayer.querySelector('#btn-pause').addEventListener('click', () => { engine.togglePause(); showToast(engine.paused ? 'Waktu dijeda.' : 'Waktu dilanjutkan.'); });
   hudLayer.querySelector('#btn-settings').addEventListener('click', () => { audio.play('click'); openSettingsModal(); });
   hudLayer.querySelector('#btn-reset-cam').addEventListener('click', () => farmScene.resetCamera());
@@ -647,6 +746,7 @@ function renderHUD(force = false) {
     alertBtn.addEventListener('click', () => {
       farmScene.guideToAnimal(poisoned.id);
       selectedAnimalId = poisoned.id;
+      renamingAnimalId = null;
       careTab = 'feed';
       renderCareSheet(true);
       renderProximityBar();
@@ -659,26 +759,63 @@ function sheetSignature(animal) {
   const invSig = ITEMS.filter((it) => it.species.includes(animal.species))
     .map((it) => `${it.id}:${engine.state.inventory[it.id] || 0}`)
     .join(',');
-  return [animal.id, animal.status, animal.harvestReady ? 1 : 0, careTab, invSig].join('::');
+  return [
+    animal.id,
+    animal.name,
+    animal.stage || '',
+    renamingAnimalId === animal.id ? 1 : 0,
+    animal.careHistory?.length || 0,
+    animal.status,
+    animal.harvestReady ? 1 : 0,
+    careTab,
+    invSig
+  ].join('::');
 }
 
 function patchSheetLive(animal) {
   if (!animal || animal.status === 'dead') return;
   const barColor = (v) => (v > 60 ? '#2b9348' : v > 35 ? '#e09f3e' : '#c62828');
-  const map = { health: animal.health, hunger: animal.hunger, hydration: animal.hydration, calmness: animal.calmness };
+  const weightColor = (w) => (w >= 36 && w <= 78 ? '#2b9348' : '#e09f3e');
+  const map = {
+    health: animal.health,
+    hunger: animal.hunger,
+    hydration: animal.hydration,
+    cleanliness: animal.cleanliness ?? 80,
+    energy: animal.energy ?? 80,
+    comfort: animal.comfort ?? 80
+  };
   Object.entries(map).forEach(([k, val]) => {
     const valEl = sheetLayer.querySelector(`[data-metric-val="${k}"]`);
     const barEl = sheetLayer.querySelector(`[data-metric-bar="${k}"]`);
     if (valEl) valEl.textContent = `${Math.round(val)}%`;
     if (barEl) {
-      barEl.style.width = `${val}%`;
+      barEl.style.width = `${Math.max(0, Math.min(100, val))}%`;
       barEl.style.background = barColor(val);
     }
   });
+  const wVal = animal.weight ?? 56;
+  const wValEl = sheetLayer.querySelector('[data-metric-val="weight"]');
+  const wBarEl = sheetLayer.querySelector('[data-metric-bar="weight"]');
+  if (wValEl) wValEl.textContent = `${Math.round(wVal)}% • ${weightLabel(wVal)}`;
+  if (wBarEl) {
+    wBarEl.style.width = `${Math.max(0, Math.min(100, wVal))}%`;
+    wBarEl.style.background = weightColor(wVal);
+  }
+  const gi = growthInfo(animal);
+  const ageEl = sheetLayer.querySelector('[data-age-chip]');
+  if (ageEl) ageEl.textContent = `Umur ${gi.days.toFixed(1)} hr`;
+  const gValEl = sheetLayer.querySelector('[data-growth-val]');
+  const gBarEl = sheetLayer.querySelector('[data-growth-bar]');
+  if (gValEl) gValEl.textContent = `${Math.round(gi.t * 100)}%`;
+  if (gBarEl) gBarEl.style.width = `${Math.round(gi.t * 100)}%`;
+  const actEl = sheetLayer.querySelector('[data-activity-pill]');
+  if (actEl) actEl.textContent = ACT_LABELS[animal.activity] || 'Santai';
+  const bondEl = sheetLayer.querySelector('[data-bond-val]');
+  if (bondEl) bondEl.textContent = `${Math.round(animal.bond ?? 0)}%`;
   const timerEl = sheetLayer.querySelector('[data-poison-timer]');
   if (timerEl) timerEl.textContent = `${Math.ceil(animal.poisonTimer)} dtk`;
   const harvestBtn = sheetLayer.querySelector('#btn-harvest');
-  if (harvestBtn && !animal.harvestReady) {
+  if (harvestBtn && !animal.harvestReady && gi.stage === 'adult') {
     const sp = SPECIES_INFO[animal.species];
     harvestBtn.textContent = `Progres ${sp.produceName}: ${Math.round(animal.harvestProgress * 100)}%`;
   }
@@ -701,26 +838,55 @@ function renderCareSheet(force = false) {
   lastSheetSig = sig;
 
   const sp = SPECIES_INFO[animal.species];
+  const gi = growthInfo(animal);
+  const trait = TRAITS[animal.trait] || TRAITS.calm;
   const isDead = animal.status === 'dead';
   const isPoisoned = animal.status === 'poisoned';
+  const isRenaming = renamingAnimalId === animal.id;
   const statusLabel = isDead ? 'Telah Tiada' : isPoisoned ? 'KERACUNAN!' : animal.status === 'sick' ? 'Sakit / Lemah' : animal.status === 'hungry' ? 'Lapar / Haus' : animal.status === 'stressed' ? 'Cemas / Stres' : 'Sehat & Bahagia';
   const barColor = (v) => (v > 60 ? '#2b9348' : v > 35 ? '#e09f3e' : '#c62828');
+  const wVal = animal.weight ?? 56;
+  const wColor = wVal >= 36 && wVal <= 78 ? '#2b9348' : '#e09f3e';
   const availableItems = ITEMS.filter((it) => it.species.includes(animal.species) && (engine.state.inventory[it.id] || 0) > 0);
+  const hist = animal.careHistory || [];
 
   sheetLayer.innerHTML = `
     <aside class="care-sheet" aria-label="Panel Perawatan Ternak">
       <div class="sheet-header">
         <div class="sheet-title">
-          <h2>${sp.icon} ${esc(animal.name)}</h2>
+          <div class="sheet-title-row">
+            <h2>${sp.icon} ${esc(animal.name)}</h2>
+            <button type="button" class="icon-edit-btn" id="btn-rename-toggle" title="Ubah Nama" aria-label="Ubah nama hewan">✏️</button>
+          </div>
           <p>${esc(animal.breed)} • <strong>${statusLabel}</strong></p>
         </div>
         <button type="button" class="sheet-close" id="sheet-close-btn" aria-label="Tutup panel">&times;</button>
       </div>
       <div class="sheet-body">
+        ${isRenaming ? `
+          <form id="rename-form" class="rename-row">
+            <input type="text" id="rename-input" maxlength="18" value="${esc(animal.name)}" aria-label="Nama baru hewan" />
+            <button type="submit" class="btn btn-primary" style="min-height:32px;padding:0 10px;font-size:11px;">Simpan</button>
+            <button type="button" class="btn btn-soft" id="rename-cancel" style="min-height:32px;padding:0 8px;font-size:11px;">Batal</button>
+          </form>
+        ` : ''}
+        <div class="id-strip">
+          <span class="id-chip">ID: ${esc(animal.uid || animal.id)}</span>
+          <span class="id-chip stage">🌱 ${esc(gi.label)}</span>
+          <span class="id-chip" data-age-chip>Umur ${gi.days.toFixed(1)} hr</span>
+          <span class="id-chip">${trait.icon} ${esc(trait.label)}</span>
+          ${!isDead ? `<span class="id-chip act" data-activity-pill>${ACT_LABELS[animal.activity] || 'Santai'}</span>` : ''}
+        </div>
         ${isDead ? `
           <div class="poison-banner"><strong>${esc(animal.name)} Telah Tiada</strong>${esc(animal.deathReason)}</div>
           <button type="button" class="btn btn-primary" id="btn-open-reflect">Baca Refleksi & Ternak Pengganti</button>
         ` : `
+          ${gi.stage !== 'adult' ? `
+            <div class="growth-box">
+              <div class="growth-head"><span>Pertumbuhan menuju Dewasa (${esc(gi.label)})</span><span data-growth-val>${Math.round(gi.t * 100)}%</span></div>
+              <div class="metric-bar"><i data-growth-bar style="width:${Math.round(gi.t * 100)}%;background:#2b9348;"></i></div>
+            </div>
+          ` : ''}
           ${isPoisoned ? `
             <div class="poison-banner">
               <strong>DARURAT KERACUNAN (<span data-poison-timer>${Math.ceil(animal.poisonTimer)} dtk</span>)</strong>
@@ -728,18 +894,22 @@ function renderCareSheet(force = false) {
               <button type="button" class="btn btn-danger" id="btn-rescue-drill" style="width:100%;margin-top:8px;">🚨 Selamatkan Lewat Protokol Darurat</button>
             </div>
           ` : ''}
-          <div class="metric-grid">
+          <div class="metric-grid-compact">
             <div class="metric-box"><div class="metric-head"><span>Kesehatan</span><span data-metric-val="health">${Math.round(animal.health)}%</span></div><div class="metric-bar"><i data-metric-bar="health" style="width:${animal.health}%;background:${barColor(animal.health)};"></i></div></div>
             <div class="metric-box"><div class="metric-head"><span>Kenyang</span><span data-metric-val="hunger">${Math.round(animal.hunger)}%</span></div><div class="metric-bar"><i data-metric-bar="hunger" style="width:${animal.hunger}%;background:${barColor(animal.hunger)};"></i></div></div>
             <div class="metric-box"><div class="metric-head"><span>Hidrasi</span><span data-metric-val="hydration">${Math.round(animal.hydration)}%</span></div><div class="metric-bar"><i data-metric-bar="hydration" style="width:${animal.hydration}%;background:${barColor(animal.hydration)};"></i></div></div>
-            <div class="metric-box"><div class="metric-head"><span>Ketenangan</span><span data-metric-val="calmness">${Math.round(animal.calmness)}%</span></div><div class="metric-bar"><i data-metric-bar="calmness" style="width:${animal.calmness}%;background:${barColor(animal.calmness)};"></i></div></div>
+            <div class="metric-box"><div class="metric-head"><span>Kebersihan</span><span data-metric-val="cleanliness">${Math.round(animal.cleanliness ?? 80)}%</span></div><div class="metric-bar"><i data-metric-bar="cleanliness" style="width:${animal.cleanliness ?? 80}%;background:${barColor(animal.cleanliness ?? 80)};"></i></div></div>
+            <div class="metric-box"><div class="metric-head"><span>Energi</span><span data-metric-val="energy">${Math.round(animal.energy ?? 80)}%</span></div><div class="metric-bar"><i data-metric-bar="energy" style="width:${animal.energy ?? 80}%;background:${barColor(animal.energy ?? 80)};"></i></div></div>
+            <div class="metric-box"><div class="metric-head"><span>Kenyamanan</span><span data-metric-val="comfort">${Math.round(animal.comfort ?? 80)}%</span></div><div class="metric-bar"><i data-metric-bar="comfort" style="width:${animal.comfort ?? 80}%;background:${barColor(animal.comfort ?? 80)};"></i></div></div>
+            <div class="metric-box span-2"><div class="metric-head"><span>Berat Badan</span><span data-metric-val="weight">${Math.round(wVal)}% • ${weightLabel(wVal)}</span></div><div class="metric-bar"><i data-metric-bar="weight" style="width:${wVal}%;background:${wColor};"></i></div></div>
           </div>
           <div class="sheet-tabs">
             <button type="button" class="tab-btn ${careTab === 'feed' ? 'active' : ''}" id="tab-feed">🌾 Pakan & Obat</button>
             <button type="button" class="tab-btn ${careTab === 'care' ? 'active' : ''}" id="tab-care">💚 Rawat & Panen</button>
+            <button type="button" class="tab-btn ${careTab === 'history' ? 'active' : ''}" id="tab-history">📋 Riwayat</button>
           </div>
           ${careTab === 'feed' ? `
-            <div style="font-size:12px;color:var(--ink-muted);">Baca label Bahasa Indonesia dengan teliti! Pakan/obat salah dapat menyebabkan <strong>keracunan</strong>.</div>
+            <div style="font-size:11px;color:var(--ink-muted);">Baca label Bahasa Indonesia dengan teliti! Pakan/obat salah dapat menyebabkan <strong>keracunan</strong>.</div>
             ${availableItems.length === 0 ? `<div class="care-tip">Stok habis. Petik di Perkebunan Hijauan atau beli di Warung Koperasi!</div>` : ''}
             ${availableItems.map((it) => `
               <div class="item-card">
@@ -749,21 +919,40 @@ function renderCareSheet(force = false) {
                 </div>
                 <div class="item-label">${esc(it.labelText)}</div>
                 <div style="display:flex;gap:6px;">
-                  <button type="button" class="btn ${it.curesPoison ? 'btn-danger' : 'btn-primary'}" style="flex:1;min-height:38px;font-size:12px;" data-use-item="${it.id}">
+                  <button type="button" class="btn ${it.curesPoison ? 'btn-danger' : 'btn-primary'}" style="flex:1;min-height:36px;font-size:12px;" data-use-item="${it.id}">
                     ${it.curesPoison ? 'Berikan Penawar' : 'Berikan'}
                   </button>
-                  <button type="button" class="btn btn-soft" style="min-height:38px;padding:0 10px;" data-read-item="${it.id}" title="Bacakan label">🔊</button>
+                  <button type="button" class="btn btn-soft" style="min-height:36px;padding:0 10px;" data-read-item="${it.id}" title="Bacakan label">🔊</button>
                 </div>
               </div>
             `).join('')}
-          ` : `
+          ` : careTab === 'care' ? `
             <div class="care-tip"><strong>Sifat:</strong> ${esc(animal.personality)}<br/>${esc(sp.careTip)}</div>
             <button type="button" class="btn btn-primary" id="btn-pet">💚 Elus & Tenangkan (+Empati)</button>
+            <button type="button" class="btn btn-soft" id="btn-groom">🪥 Sikat & Bersihkan Hewan (+Kebersihan)</button>
             <button type="button" class="btn btn-soft" id="btn-clean">🧹 Bersihkan Kandang (+Ketelitian)</button>
-            <button type="button" class="btn btn-amber" id="btn-harvest" ${animal.harvestReady ? '' : 'disabled'}>
-              ${animal.harvestReady ? `★ Panen ${esc(sp.produceName)} (+${sp.produceValue} Koin)` : `Progres ${esc(sp.produceName)}: ${Math.round(animal.harvestProgress * 100)}%`}
+            <button type="button" class="btn btn-amber" id="btn-harvest" ${(gi.stage === 'adult' && animal.harvestReady) ? '' : 'disabled'}>
+              ${gi.stage !== 'adult'
+                ? `Menunggu Dewasa (${esc(gi.label)})`
+                : animal.harvestReady
+                  ? `★ Panen ${esc(sp.produceName)} (+${sp.produceValue} Koin)`
+                  : `Progres ${esc(sp.produceName)}: ${Math.round(animal.harvestProgress * 100)}%`}
             </button>
-            <button type="button" class="btn btn-soft" id="btn-listen-tip">🔊 Dengarkan Tips Perawatan</button>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-soft" id="btn-voice-call" style="flex:1;font-size:12px;">🔊 Panggil (${esc(sp.voiceLabel)})</button>
+              <button type="button" class="btn btn-soft" id="btn-listen-tip" style="flex:1;font-size:12px;">🗣️ Tips Perawatan</button>
+            </div>
+          ` : `
+            <div class="care-tip">
+              <strong>ID Unik:</strong> ${esc(animal.uid || animal.id)} • <strong>Ras:</strong> ${esc(animal.breed)}<br/>
+              <strong>Kepribadian:</strong> ${trait.icon} ${esc(trait.label)} — ${esc(trait.desc)}<br/>
+              <strong>Keakraban:</strong> <span data-bond-val>${Math.round(animal.bond ?? 0)}%</span> • <strong>Tahap:</strong> ${esc(gi.label)}
+            </div>
+            <div class="history-list">
+              ${hist.length === 0
+                ? `<div class="history-item">Belum ada riwayat perawatan tercatat. Mulailah memberi makan, mengelus, atau menyikat ${esc(animal.name)}!</div>`
+                : hist.map((h) => `<div class="history-item"><b>Hari ${h.day}:</b> ${esc(h.text)}</div>`).join('')}
+            </div>
           `}
         `}
       </div>
@@ -777,11 +966,44 @@ function renderCareSheet(force = false) {
 
   sheetLayer.querySelector('#sheet-close-btn').addEventListener('click', () => {
     selectedAnimalId = null;
+    renamingAnimalId = null;
     lastSheetSig = '';
     farmScene.selectAnimal(null);
     sheetLayer.innerHTML = '';
     renderProximityBar();
   });
+
+  const renameToggle = sheetLayer.querySelector('#btn-rename-toggle');
+  if (renameToggle) {
+    renameToggle.addEventListener('click', () => {
+      renamingAnimalId = renamingAnimalId === animal.id ? null : animal.id;
+      renderCareSheet(true);
+      const inp = sheetLayer.querySelector('#rename-input');
+      if (inp) { inp.focus(); inp.select(); }
+    });
+  }
+  const renameForm = sheetLayer.querySelector('#rename-form');
+  if (renameForm) {
+    renameForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = sheetLayer.querySelector('#rename-input')?.value || '';
+      const res = engine.renameAnimal(animal.id, val);
+      showToast(res.message, res.ok ? 'good' : 'danger');
+      if (res.ok) {
+        renamingAnimalId = null;
+        farmScene.syncAnimals(engine.state.animals);
+        renderCareSheet(true);
+        renderProximityBar(true);
+      }
+    });
+  }
+  const renameCancel = sheetLayer.querySelector('#rename-cancel');
+  if (renameCancel) {
+    renameCancel.addEventListener('click', () => {
+      renamingAnimalId = null;
+      renderCareSheet(true);
+    });
+  }
 
   if (isDead) {
     sheetLayer.querySelector('#btn-open-reflect').addEventListener('click', () => modals.openDeathReflection(animal));
@@ -792,6 +1014,7 @@ function renderCareSheet(force = false) {
   if (drillBtn) drillBtn.addEventListener('click', () => modals.openEmergency(animal.id));
   sheetLayer.querySelector('#tab-feed').addEventListener('click', () => { careTab = 'feed'; renderCareSheet(true); });
   sheetLayer.querySelector('#tab-care').addEventListener('click', () => { careTab = 'care'; renderCareSheet(true); });
+  sheetLayer.querySelector('#tab-history').addEventListener('click', () => { careTab = 'history'; renderCareSheet(true); });
 
   sheetLayer.querySelectorAll('[data-use-item]').forEach((b) => {
     b.addEventListener('click', () => {
@@ -808,10 +1031,14 @@ function renderCareSheet(force = false) {
   });
   const petBtn = sheetLayer.querySelector('#btn-pet');
   if (petBtn) petBtn.addEventListener('click', () => { const m = engine.petAndCalmAnimal(animal.id); if (m) showToast(m, 'good'); });
+  const groomBtn = sheetLayer.querySelector('#btn-groom');
+  if (groomBtn) groomBtn.addEventListener('click', () => { const m = engine.groomAnimal(animal.id); if (m) showToast(m, 'good'); });
   const cleanBtn = sheetLayer.querySelector('#btn-clean');
   if (cleanBtn) cleanBtn.addEventListener('click', () => { const m = engine.cleanCoop(animal.id); if (m) showToast(m, 'good'); });
   const harvestBtn = sheetLayer.querySelector('#btn-harvest');
   if (harvestBtn) harvestBtn.addEventListener('click', () => { const m = engine.harvestProduce(animal.id); if (m) showToast(m, 'good'); });
+  const voiceCallBtn = sheetLayer.querySelector('#btn-voice-call');
+  if (voiceCallBtn) voiceCallBtn.addEventListener('click', () => { audio.unlock(); farmScene.animalVoice(animal.id); });
   const tipBtn = sheetLayer.querySelector('#btn-listen-tip');
   if (tipBtn) tipBtn.addEventListener('click', () => audio.speakIndonesian(`Tips merawat ${animal.name}, ${animal.breed}. ${sp.careTip}`));
 }
@@ -819,7 +1046,9 @@ function renderCareSheet(force = false) {
 // Boot
 farmScene.updateCharacterAppearance(engine.state.character);
 farmScene.applyQualitySettings(engine.state.settings);
+if (engine.state.settings.audio) audio.applySettings(engine.state.settings.audio);
 farmScene.syncAnimals(engine.state.animals);
 farmScene.start();
 engine.startLoop();
 renderTitleScreen();
+

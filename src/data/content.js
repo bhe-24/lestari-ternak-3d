@@ -6,6 +6,8 @@ export const SPECIES_INFO = {
     icon: '🐓',
     produceName: 'Telur Segar',
     produceValue: 22,
+    growthFactor: 0.55,
+    voiceLabel: 'kluk-kluk',
     careTip: 'Ayam menyukai dedak dan jagung kering bersih. Waspadai biji berjamur aflatoksin!'
   },
   sapi: {
@@ -13,6 +15,8 @@ export const SPECIES_INFO = {
     icon: '🐄',
     produceName: 'Susu Murni',
     produceValue: 40,
+    growthFactor: 1.0,
+    voiceLabel: 'moo',
     careTip: 'Sapi memerlukan rumput gajah segar, air sumur jernih, serta suasana kandang yang tenang.'
   },
   kerbau: {
@@ -20,9 +24,89 @@ export const SPECIES_INFO = {
     icon: '🐃',
     produceName: 'Pupuk Organik & Tenaga Bajak',
     produceValue: 48,
+    growthFactor: 1.1,
+    voiceLabel: 'ngoek',
     careTip: 'Kerbau butuh berkubang agar suhu tubuh stabil dan tidak mudah stres atau kepanasan.'
+  },
+  kambing: {
+    label: 'Kambing',
+    icon: '🐐',
+    produceName: 'Susu Kambing',
+    produceValue: 34,
+    growthFactor: 0.7,
+    voiceLabel: 'mbee',
+    careTip: 'Kambing lincah dan suka mengunyah dedaunan. Beri hijauan bersih dan jauhkan dari daun singkong mentah.'
+  },
+  bebek: {
+    label: 'Bebek',
+    icon: '🦆',
+    produceName: 'Telur Bebek',
+    produceValue: 26,
+    growthFactor: 0.55,
+    voiceLabel: 'kwek',
+    careTip: 'Bebek suka air bersih untuk minum dan membersihkan paruh. Beri jagung, kangkung, dan air jernih.'
+  },
+  domba: {
+    label: 'Domba',
+    icon: '🐑',
+    produceName: 'Wol Domba',
+    produceValue: 36,
+    growthFactor: 0.8,
+    voiceLabel: 'mbek',
+    careTip: 'Domba berwol tebal perlu disikat agar bersih dan nyaman. Beri rumput segar dan air sumur.'
+  },
+  kelinci: {
+    label: 'Kelinci',
+    icon: '🐇',
+    produceName: 'Kompos Kelinci',
+    produceValue: 24,
+    growthFactor: 0.5,
+    voiceLabel: 'cit-cit',
+    careTip: 'Kelinci menyukai wortel dan kangkung segar. Pencernaannya halus, jadi jangan beri pakan basi.'
+  },
+  kuda: {
+    label: 'Kuda',
+    icon: '🐎',
+    produceName: 'Jasa Tunggang & Tarik',
+    produceValue: 55,
+    growthFactor: 1.2,
+    voiceLabel: 'ihihi',
+    careTip: 'Kuda perlu rumput, wortel, air melimpah, dan sikat rutin agar surai serta kulitnya tetap sehat.'
   }
 };
+
+export const ALL_SPECIES = Object.keys(SPECIES_INFO);
+
+// Tahap pertumbuhan (dalam hari permainan; dikalikan growthFactor per spesies)
+export const GROWTH_STAGES = [
+  { key: 'newborn', label: 'Baru Lahir', upto: 1 },
+  { key: 'baby', label: 'Bayi', upto: 3 },
+  { key: 'young', label: 'Remaja', upto: 6 },
+  { key: 'adult', label: 'Dewasa', upto: Infinity }
+];
+
+export function growthInfo(animal) {
+  const f = (SPECIES_INFO[animal.species] || {}).growthFactor || 1;
+  const days = animal.ageDays ?? 99;
+  const adultAt = 6 * f;
+  const t = Math.max(0, Math.min(1, days / adultAt));
+  let stage = GROWTH_STAGES[GROWTH_STAGES.length - 1];
+  for (const st of GROWTH_STAGES) {
+    if (days < st.upto * f) { stage = st; break; }
+  }
+  return { t, stage: stage.key, label: stage.label, days, adultAt };
+}
+
+// Kepribadian (sifat dasar) memengaruhi perilaku otonom hewan di dunia 3D.
+export const TRAITS = {
+  friendly: { label: 'Ramah', icon: '🤗', desc: 'Suka mendekati dan mengikuti Peternak.' },
+  shy: { label: 'Pemalu', icon: '🫣', desc: 'Menjaga jarak sampai merasa aman dan akrab.' },
+  active: { label: 'Lincah', icon: '⚡', desc: 'Banyak bergerak dan cepat berpindah tempat.' },
+  playful: { label: 'Jahil', icon: '🎈', desc: 'Suka melompat dan menghampiri teman.' },
+  calm: { label: 'Tenang', icon: '🍃', desc: 'Gerakannya pelan dan lebih banyak beristirahat.' },
+  curious: { label: 'Penasaran', icon: '🔎', desc: 'Suka memeriksa Peternak dan benda di sekitar.' }
+};
+export const TRAIT_KEYS = Object.keys(TRAITS);
 
 export const LEVELS = [
   {
@@ -75,7 +159,8 @@ export const INITIAL_ANIMALS = [
     variant: 'merah',
     breed: 'Ayam Kampung',
     homeOffset: { x: -2.0, z: 1.4 },
-    personality: 'Berani & lincah'
+    personality: 'Berani & lincah',
+    trait: 'active'
   },
   {
     id: 'ayam-putih',
@@ -84,7 +169,8 @@ export const INITIAL_ANIMALS = [
     variant: 'putih',
     breed: 'Ayam Petelur',
     homeOffset: { x: 1.9, z: -1.4 },
-    personality: 'Lembut & suka ketenangan'
+    personality: 'Lembut & suka ketenangan',
+    trait: 'calm'
   },
   {
     id: 'sapi-melati',
@@ -93,7 +179,8 @@ export const INITIAL_ANIMALS = [
     variant: 'perah',
     breed: 'Sapi Perah',
     homeOffset: { x: -0.4, z: 0.2 },
-    personality: 'Setia & sensitif suara keras'
+    personality: 'Setia & sensitif suara keras',
+    trait: 'shy'
   },
   {
     id: 'kerbau-bima',
@@ -102,14 +189,75 @@ export const INITIAL_ANIMALS = [
     variant: 'lumpur',
     breed: 'Kerbau Lumpur',
     homeOffset: { x: -1.1, z: 0.9 },
-    personality: 'Tangguh & senang air sejuk'
+    personality: 'Tangguh & senang air sejuk',
+    trait: 'friendly'
+  },
+  {
+    id: 'kambing-cempe',
+    name: 'Cempe',
+    species: 'kambing',
+    variant: 'coklat',
+    breed: 'Kambing Kacang',
+    homeOffset: { x: 0.2, z: -0.3 },
+    personality: 'Lincah & suka melompat',
+    trait: 'playful',
+    ageDays: 1.0
+  },
+  {
+    id: 'bebek-meri',
+    name: 'Meri',
+    species: 'bebek',
+    variant: 'putih',
+    breed: 'Bebek Peking',
+    homeOffset: { x: -0.6, z: 0.2 },
+    personality: 'Mungil & penasaran',
+    trait: 'curious',
+    ageDays: 0.25
+  },
+  {
+    id: 'domba-bulu',
+    name: 'Bulu',
+    species: 'domba',
+    variant: 'putih',
+    breed: 'Domba Garut',
+    homeOffset: { x: 0.0, z: -0.2 },
+    personality: 'Lembut & tenang',
+    trait: 'calm',
+    ageDays: 3.2
+  },
+  {
+    id: 'kelinci-milo',
+    name: 'Milo',
+    species: 'kelinci',
+    variant: 'putih',
+    breed: 'Kelinci Lokal',
+    homeOffset: { x: 0.1, z: 0.3 },
+    personality: 'Pemalu & cepat akrab',
+    trait: 'shy',
+    ageDays: 0.8
+  },
+  {
+    id: 'kuda-surya',
+    name: 'Surya',
+    species: 'kuda',
+    variant: 'coklat',
+    breed: 'Kuda Sumba',
+    homeOffset: { x: 0.0, z: -0.2 },
+    personality: 'Ramah & setia',
+    trait: 'friendly',
+    ageDays: 4.5
   }
 ];
 
 export const ADOPTABLE_ANIMALS = [
-  { id: 'ayam-kuning', name: 'Si Kuning', species: 'ayam', variant: 'kuning', breed: 'Ayam Kedu Kuning', cost: 45, unlockLevel: 1, personality: 'Ceria & penasaran' },
-  { id: 'sapi-bintang', name: 'Bintang', species: 'sapi', variant: 'bali', breed: 'Sapi Bali', cost: 110, unlockLevel: 2, personality: 'Kuat & ramah' },
-  { id: 'kerbau-gagah', name: 'Gagah', species: 'kerbau', variant: 'gagah', breed: 'Kerbau Rawa', cost: 140, unlockLevel: 3, personality: 'Tenang & berwibawa' }
+  { id: 'ayam-kuning', name: 'Si Kuning', species: 'ayam', variant: 'kuning', breed: 'Ayam Kedu Kuning', cost: 45, unlockLevel: 1, personality: 'Ceria & penasaran', trait: 'curious' },
+  { id: 'bebek-alabio', name: 'Gemi', species: 'bebek', variant: 'hijau', breed: 'Bebek Alabio', cost: 40, unlockLevel: 1, personality: 'Riang & suka air', trait: 'playful' },
+  { id: 'kelinci-abu', name: 'Kapas', species: 'kelinci', variant: 'abu', breed: 'Kelinci Abu', cost: 50, unlockLevel: 1, personality: 'Mungil & pemalu', trait: 'shy' },
+  { id: 'kambing-etawa', name: 'Bumi', species: 'kambing', variant: 'putih', breed: 'Kambing Etawa Putih', cost: 85, unlockLevel: 2, personality: 'Lincah & penasaran', trait: 'active' },
+  { id: 'sapi-bintang', name: 'Bintang', species: 'sapi', variant: 'bali', breed: 'Sapi Bali', cost: 110, unlockLevel: 2, personality: 'Kuat & ramah', trait: 'friendly' },
+  { id: 'domba-awan', name: 'Awan', species: 'domba', variant: 'putih', breed: 'Domba Garut', cost: 95, unlockLevel: 3, personality: 'Lembut & suka ditemani', trait: 'friendly' },
+  { id: 'kerbau-gagah', name: 'Gagah', species: 'kerbau', variant: 'gagah', breed: 'Kerbau Rawa', cost: 140, unlockLevel: 3, personality: 'Tenang & berwibawa', trait: 'calm' },
+  { id: 'kuda-pelangi', name: 'Pelangi', species: 'kuda', variant: 'hitam', breed: 'Kuda Hitam Sumba', cost: 170, unlockLevel: 4, personality: 'Gagah & penuh semangat', trait: 'playful' }
 ];
 
 // Items with explicit Bahasa Indonesia labels so reading carefully prevents poisoning!
@@ -119,7 +267,7 @@ export const ITEMS = [
     name: 'Dedak Padi Segar',
     category: 'pakan',
     icon: '🌾',
-    species: ['ayam', 'sapi', 'kerbau'],
+    species: ['ayam', 'bebek', 'kelinci', 'kambing', 'domba', 'sapi', 'kerbau', 'kuda'],
     cost: 10,
     isToxic: false,
     labelText: 'LABEL: Dedak padi halus, kering, aroma harum alami. Simpan di tempat teduh. Kedaluwarsa: 6 bulan lagi.',
@@ -130,7 +278,7 @@ export const ITEMS = [
     name: 'Jagung Pipil Kering',
     category: 'pakan',
     icon: '🌽',
-    species: ['ayam'],
+    species: ['ayam', 'bebek'],
     cost: 12,
     isToxic: false,
     labelText: 'LABEL: Jagung pipil pilihan kadar air 12%. Bebas jamur, cocok untuk energi Ayam Kampung dan Petelur.',
@@ -141,7 +289,7 @@ export const ITEMS = [
     name: 'Rumput Gajah Muda',
     category: 'pakan',
     icon: '🌿',
-    species: ['sapi', 'kerbau'],
+    species: ['kambing', 'domba', 'sapi', 'kerbau', 'kuda'],
     cost: 14,
     isToxic: false,
     labelText: 'LABEL: Hijauan segar dipotong pagi hari dari kebun bebas pestisida. Tinggi serat untuk Sapi dan Kerbau.',
@@ -152,7 +300,7 @@ export const ITEMS = [
     name: 'Jerami Fermentasi Bersih',
     category: 'pakan',
     icon: '🧺',
-    species: ['sapi', 'kerbau'],
+    species: ['kambing', 'domba', 'sapi', 'kerbau', 'kuda'],
     cost: 16,
     isToxic: false,
     labelText: 'LABEL: Jerami olahan bersih beraroma asam manis segar. Tidak berlendir dan aman untuk pencernaan ruminansia.',
@@ -163,7 +311,7 @@ export const ITEMS = [
     name: 'Air Sumur Jernih',
     category: 'minum',
     icon: '💧',
-    species: ['ayam', 'sapi', 'kerbau'],
+    species: ['ayam', 'bebek', 'kelinci', 'kambing', 'domba', 'sapi', 'kerbau', 'kuda'],
     cost: 6,
     isToxic: false,
     labelText: 'LABEL: Air bersih tak berbau, jernih, suhu sejuk alami. Wajib tersedia setiap hari.',
@@ -174,7 +322,7 @@ export const ITEMS = [
     name: 'Vitamin Ternak Lengkap',
     category: 'obat',
     icon: '💊',
-    species: ['ayam', 'sapi', 'kerbau'],
+    species: ['ayam', 'bebek', 'kelinci', 'kambing', 'domba', 'sapi', 'kerbau', 'kuda'],
     cost: 24,
     isToxic: false,
     labelText: 'LABEL: Suplemen elektrolit & vitamin B kompleks. Dosis sesuai takaran untuk menjaga daya tahan tubuh.',
@@ -185,12 +333,34 @@ export const ITEMS = [
     name: 'Arang Aktif & Oralit',
     category: 'penawar',
     icon: '🧪',
-    species: ['ayam', 'sapi', 'kerbau'],
+    species: ['ayam', 'bebek', 'kelinci', 'kambing', 'domba', 'sapi', 'kerbau', 'kuda'],
     cost: 28,
     isToxic: false,
     curesPoison: true,
     labelText: 'LABEL: Penawar racun darurat (karbon aktif & cairan elektrolit). Mengikat zat toksik di lambung ternak.',
     effects: { health: 30, hydration: 22, calmness: 15 }
+  },
+  {
+    id: 'wortel_segar',
+    name: 'Wortel Segar Manis',
+    category: 'pakan',
+    icon: '🥕',
+    species: ['kelinci', 'kuda', 'kambing', 'domba'],
+    cost: 11,
+    isToxic: false,
+    labelText: 'LABEL: Wortel segar dicuci bersih, renyah dan manis alami. Potong kecil, cocok untuk kelinci dan kuda.',
+    effects: { hunger: 34, health: 5, calmness: 9 }
+  },
+  {
+    id: 'kangkung_air',
+    name: 'Kangkung Segar',
+    category: 'pakan',
+    icon: '🥬',
+    species: ['bebek', 'kelinci'],
+    cost: 9,
+    isToxic: false,
+    labelText: 'LABEL: Kangkung air muda dari kolam bersih, tidak layu dan tidak berlendir. Disukai bebek dan kelinci.',
+    effects: { hunger: 34, health: 5, calmness: 7 }
   },
   // Trap / toxic items (detectable by reading the Indonesian label!)
   {
@@ -198,7 +368,7 @@ export const ITEMS = [
     name: 'Jagung Karung Lama',
     category: 'pakan',
     icon: '🍄',
-    species: ['ayam', 'sapi', 'kerbau'],
+    species: ['ayam', 'bebek', 'kelinci', 'kambing', 'domba', 'sapi', 'kerbau', 'kuda'],
     cost: 4,
     isToxic: true,
     poisonReason: 'Mengandung jamur aflatoksin berbahaya (bercak hijau & bau apek)! Merusak hati ternak.',
@@ -209,7 +379,7 @@ export const ITEMS = [
     name: 'Rumput Pinggir Kebun',
     category: 'pakan',
     icon: '⚠️',
-    species: ['sapi', 'kerbau'],
+    species: ['kelinci', 'kambing', 'domba', 'sapi', 'kerbau', 'kuda'],
     cost: 5,
     isToxic: true,
     poisonReason: 'Baru disemprot pestisida kimia kurang dari 2 jam lalu! Menyebabkan kejang dan keracunan akut.',
@@ -220,7 +390,7 @@ export const ITEMS = [
     name: 'Daun Singkong Mentah',
     category: 'pakan',
     icon: '🍃',
-    species: ['sapi', 'kerbau', 'ayam'],
+    species: ['ayam', 'bebek', 'kelinci', 'kambing', 'domba', 'sapi', 'kerbau', 'kuda'],
     cost: 5,
     isToxic: true,
     poisonReason: 'Mengandung asam sianida (HCN) tinggi karena belum dilayukan atau direbus terlebih dahulu!',
@@ -231,7 +401,7 @@ export const ITEMS = [
     name: 'Air Genangan Selokan',
     category: 'minum',
     icon: '🫧',
-    species: ['ayam', 'sapi', 'kerbau'],
+    species: ['ayam', 'bebek', 'kelinci', 'kambing', 'domba', 'sapi', 'kerbau', 'kuda'],
     cost: 2,
     isToxic: true,
     poisonReason: 'Tercemar deterjen dan bakteri patogen berbahaya dari saluran limbah!',
@@ -242,7 +412,7 @@ export const ITEMS = [
     name: 'Cairan Obat Luka Luar',
     category: 'obat',
     icon: '🧴',
-    species: ['ayam', 'sapi', 'kerbau'],
+    species: ['ayam', 'bebek', 'kelinci', 'kambing', 'domba', 'sapi', 'kerbau', 'kuda'],
     cost: 15,
     isToxic: true,
     poisonReason: 'Obat antiseptik luar TIDAK BOLEH diminumkan! Menyebabkan iritasi dan keracunan saluran cerna.',

@@ -154,11 +154,13 @@ export function createChickenModel(variant = 'merah') {
   neck.position.set(0, 0.1, 0.02);
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 14), bodyMat);
   head.position.set(0, 0.28, 0.08);
+  const combParts = [];
   for (let i = 0; i < 3; i++) {
     const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.065 - i * 0.008, 10, 10), redMat);
     lobe.position.set(0, 0.48 - i * 0.015, 0.12 - i * 0.07);
     lobe.scale.set(0.6, 1.35, 0.9);
     headGroup.add(lobe);
+    combParts.push(lobe);
   }
   const wattle = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), redMat);
   wattle.position.set(0, 0.15, 0.22);
@@ -206,6 +208,7 @@ export function createChickenModel(variant = 'merah') {
     leftWing,
     rightWing,
     tailGroup,
+    combParts,
     legs,
     poisonAura,
     memorial,
@@ -340,6 +343,7 @@ export function createCowModel(variant = 'perah') {
     bodyRig,
     headGroup,
     tailGroup,
+    horns: [hornL, hornR],
     legs,
     poisonAura,
     memorial,
@@ -460,6 +464,7 @@ export function createBuffaloModel(variant = 'lumpur') {
     bodyRig,
     headGroup,
     tailGroup,
+    horns: [hornArcL, hornArcR],
     legs,
     poisonAura,
     memorial,
@@ -542,10 +547,486 @@ export function createPeternakModel() {
   return root;
 }
 
+function addEyes(group, mat, x, y, z, r) {
+  const eL = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 8), mat);
+  eL.position.set(-x, y, z);
+  const eR = eL.clone();
+  eR.position.x = x;
+  group.add(eL, eR);
+}
+
+// Mencari sudut kepala menunduk agar mulut menyentuh tanah (untuk animasi makan/minum).
+function solveEatAngle(baseY, hcY, hcZ, headR) {
+  for (let th = 0; th < 2.2; th += 0.02) {
+    const y = baseY + hcY * Math.cos(th) - hcZ * Math.sin(th);
+    if (y <= headR + 0.08) return th;
+  }
+  return 2.0;
+}
+
+const QUAD = {
+  kambing: (variant) => ({
+    species: 'kambing',
+    body: variant === 'putih' ? 0xf2ece0 : 0x9a6a43,
+    accent: 0xf1e7d4,
+    snout: 0xd8c3a5,
+    horn: 0xdfd3b8,
+    bodyR: 0.34, bodyL: 0.62, legLen: 0.52, legR: 0.05,
+    neckLen: 0.36, neckAng: 0.9, neckR: 0.12,
+    head: [0.16, 0.16, 0.22],
+    ears: 'side', horns: true, beard: true, tail: 'short',
+    shadow: [0.55, 0.85], hit: [1.2, 1.5, 1.9]
+  }),
+  domba: (variant) => ({
+    species: 'domba',
+    body: 0xf3eee3,
+    face: 0x3d3532,
+    accent: 0xe9e1d0,
+    snout: 0x3d3532,
+    wool: true,
+    bodyR: 0.4, bodyL: 0.55, legLen: 0.42, legR: 0.05,
+    neckLen: 0.3, neckAng: 0.55, neckR: 0.14,
+    head: [0.15, 0.17, 0.21],
+    ears: 'floppy', tail: 'stub',
+    shadow: [0.6, 0.85], hit: [1.3, 1.5, 1.8]
+  }),
+  kuda: (variant) => ({
+    species: 'kuda',
+    body: variant === 'hitam' ? 0x2b2623 : 0x8b5a3c,
+    accent: 0x2a1d16,
+    snout: 0x4a3328,
+    horn: 0x2a1d16,
+    bodyR: 0.52, bodyL: 1.05, legLen: 1.0, legR: 0.075,
+    neckLen: 0.82, neckAng: 0.95, neckR: 0.2,
+    head: [0.18, 0.21, 0.42],
+    ears: 'pointy', mane: true, tail: 'long',
+    shadow: [0.8, 1.35], hit: [1.4, 2.5, 2.8]
+  })
+};
+
+function buildQuadruped(o) {
+  const root = new THREE.Group();
+  root.add(makeContactShadow(o.shadow[0], o.shadow[1]));
+  const bodyRig = new THREE.Group();
+  root.add(bodyRig);
+
+  const R = o.bodyR;
+  const L = o.bodyL;
+  const bodyMat = stdMat(o.body, 0.82);
+  const accMat = stdMat(o.accent, 0.82);
+  const faceMat = stdMat(o.face || o.body, 0.78);
+  const snoutMat = stdMat(o.snout, 0.62);
+  const eyeMat = stdMat(0x151515, 0.25);
+  const hoofMat = stdMat(0x2b2623, 0.78);
+  const legMat = o.face ? faceMat : bodyMat;
+
+  const legTop = o.legLen + R * 0.2;
+  const bodyY = o.legLen + R * 0.75;
+
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(R, L, 8, 14), bodyMat);
+  body.rotation.x = Math.PI / 2;
+  body.scale.set(1.02, 0.95, 1.0);
+  body.position.y = bodyY;
+  bodyRig.add(body);
+  const tintMeshes = [body];
+  const baseColors = [o.body];
+  const woolPuffs = [];
+  const hornMeshes = [];
+  const maneParts = [];
+
+  if (o.wool) {
+    const puffMat = stdMat(o.body, 0.95);
+    const pts = [];
+    for (let i = 0; i < 4; i++) {
+      const z = -L * 0.42 + i * (L * 0.28);
+      pts.push([0, R * 0.78, z], [-R * 0.72, R * 0.25, z], [R * 0.72, R * 0.25, z]);
+    }
+    pts.forEach(([x, y, z]) => {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(R * 0.5, 10, 8), puffMat);
+      puff.position.set(x, bodyY + y - R * 0.1, z);
+      bodyRig.add(puff);
+      tintMeshes.push(puff);
+      baseColors.push(o.body);
+      woolPuffs.push(puff);
+    });
+  } else {
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(R * 0.7, 10, 8), accMat);
+    belly.scale.set(1, 0.6, 1.5);
+    belly.position.set(0, bodyY - R * 0.45, 0);
+    bodyRig.add(belly);
+    tintMeshes.push(belly);
+    baseColors.push(o.accent);
+  }
+
+  // Kepala + leher
+  const [hw, hh, hl] = o.head;
+  const a = o.neckAng;
+  const hc = new THREE.Vector3(0, Math.sin(a) * o.neckLen, Math.cos(a) * o.neckLen);
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, bodyY + R * 0.35, L / 2 + R * 0.55);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(o.neckR * 0.78, o.neckR * 1.15, o.neckLen, 10), bodyMat);
+  neck.rotation.x = Math.PI / 2 - a;
+  neck.position.set(0, hc.y / 2, hc.z / 2);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 12), faceMat);
+  head.scale.set(hw, hh, hl);
+  head.position.copy(hc);
+  const snout = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), snoutMat);
+  snout.scale.set(hw * 0.78, hh * 0.62, hl * 0.5);
+  snout.position.set(0, hc.y - hh * 0.28, hc.z + hl * 0.72);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(hw * 0.18, 6, 6), eyeMat);
+  nose.position.set(0, hc.y - hh * 0.2, hc.z + hl * 1.18);
+  headGroup.add(neck, head, snout, nose);
+  addEyes(headGroup, eyeMat, hw * 0.82, hc.y + hh * 0.25, hc.z + hl * 0.32, Math.max(0.028, hw * 0.2));
+
+  if (o.ears === 'pointy') {
+    [-1, 1].forEach((sd) => {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(hw * 0.38, hh * 1.0, 8), faceMat);
+      ear.position.set(sd * hw * 0.62, hc.y + hh * 1.05, hc.z - hl * 0.25);
+      ear.rotation.z = -sd * 0.28;
+      headGroup.add(ear);
+    });
+  } else if (o.ears === 'side') {
+    [-1, 1].forEach((sd) => {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), faceMat);
+      ear.scale.set(hw * 0.95, hh * 0.18, hl * 0.38);
+      ear.position.set(sd * hw * 1.45, hc.y + hh * 0.35, hc.z - hl * 0.2);
+      ear.rotation.z = sd * 0.25;
+      headGroup.add(ear);
+    });
+  } else if (o.ears === 'floppy') {
+    [-1, 1].forEach((sd) => {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), faceMat);
+      ear.scale.set(hw * 0.7, hh * 0.28, hl * 0.42);
+      ear.position.set(sd * hw * 1.2, hc.y + hh * 0.15, hc.z - hl * 0.2);
+      ear.rotation.z = sd * 0.65;
+      headGroup.add(ear);
+    });
+  }
+  if (o.horns) {
+    [-1, 1].forEach((sd) => {
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(hw * 0.28, hh * 1.5, 8), stdMat(o.horn, 0.5));
+      horn.position.set(sd * hw * 0.45, hc.y + hh * 1.25, hc.z - hl * 0.3);
+      horn.rotation.x = -0.65;
+      horn.rotation.z = -sd * 0.18;
+      headGroup.add(horn);
+      hornMeshes.push(horn);
+    });
+  }
+  if (o.beard) {
+    const beard = new THREE.Mesh(new THREE.ConeGeometry(hw * 0.3, hh * 0.9, 6), accMat);
+    beard.rotation.x = Math.PI;
+    beard.position.set(0, hc.y - hh * 1.15, hc.z + hl * 0.55);
+    headGroup.add(beard);
+  }
+  if (o.mane) {
+    const maneMat = stdMat(o.accent, 0.85);
+    for (let i = 0; i < 6; i++) {
+      const t = (i + 0.5) / 6;
+      const blk = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.12, o.neckLen / 6 + 0.04), maneMat);
+      blk.position.set(0, hc.y * t + o.neckR * 0.95, hc.z * t - 0.03);
+      blk.rotation.x = -a;
+      headGroup.add(blk);
+      maneParts.push(blk);
+    }
+    const fore = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, 0.14), maneMat);
+    fore.position.set(0, hc.y + hh * 0.95, hc.z + hl * 0.1);
+    headGroup.add(fore);
+    maneParts.push(fore);
+  }
+  bodyRig.add(headGroup);
+  tintMeshes.push(head);
+  baseColors.push(o.face || o.body);
+
+  // Ekor
+  const tailGroup = new THREE.Group();
+  tailGroup.position.set(0, bodyY + R * 0.3, -L / 2 - R * 0.85);
+  if (o.tail === 'long') {
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.9, 8), stdMat(o.accent, 0.85));
+    stem.position.set(0, -0.42, -0.08);
+    stem.rotation.x = 0.12;
+    tailGroup.add(stem);
+  } else if (o.tail === 'short') {
+    const stem = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.26, 6), bodyMat);
+    stem.position.set(0, 0.1, -0.05);
+    stem.rotation.x = -0.6;
+    tailGroup.add(stem);
+  } else {
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), bodyMat);
+    puff.position.set(0, 0, -0.02);
+    tailGroup.add(puff);
+  }
+  bodyRig.add(tailGroup);
+
+  // Kaki
+  const legs = [];
+  const lx = R * 0.62;
+  const lz = L * 0.42;
+  [[-lx, legTop, lz], [lx, legTop, lz], [-lx, legTop, -lz], [lx, legTop, -lz]].forEach(([x, y, z]) => {
+    const pv = new THREE.Group();
+    pv.position.set(x, y, z);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(o.legR * 0.9, o.legR, legTop, 8), legMat);
+    leg.position.y = -legTop / 2;
+    const hoof = new THREE.Mesh(new THREE.CylinderGeometry(o.legR * 1.05, o.legR * 1.25, o.legR * 1.6, 8), hoofMat);
+    hoof.position.y = -legTop + o.legR * 0.8;
+    pv.add(leg, hoof);
+    bodyRig.add(pv);
+    legs.push(pv);
+  });
+
+  const hit = new THREE.Mesh(new THREE.BoxGeometry(o.hit[0], o.hit[1], o.hit[2]), new THREE.MeshBasicMaterial({ visible: false }));
+  hit.position.y = o.hit[1] / 2;
+  root.add(hit);
+
+  const poisonAura = makePoisonAura(Math.max(0.8, bodyY * 1.1));
+  const memorial = makeMemorial();
+  memorial.position.set(R * 2.1, 0, 0.2);
+  root.add(poisonAura, memorial);
+
+  enableShadows(bodyRig);
+  const headTop = headGroup.position.y + hc.y + hh;
+  root.userData = {
+    species: o.species,
+    bodyRig,
+    headGroup,
+    tailGroup,
+    horns: hornMeshes,
+    woolPuffs,
+    maneParts,
+    legs,
+    poisonAura,
+    memorial,
+    badgeHeight: headTop + 0.35,
+    hitRadius: Math.max(0.8, o.hit[2] * 0.52),
+    sleepDrop: legTop * 0.68,
+    eatX: solveEatAngle(headGroup.position.y, hc.y, hc.z, hh),
+    tintMeshes,
+    baseColors,
+    velX: 0,
+    velZ: 0
+  };
+  return root;
+}
+
+export function createGoatModel(variant = 'coklat') { return buildQuadruped(QUAD.kambing(variant)); }
+export function createSheepModel(variant = 'putih') { return buildQuadruped(QUAD.domba(variant)); }
+export function createHorseModel(variant = 'coklat') { return buildQuadruped(QUAD.kuda(variant)); }
+
+export function createDuckModel(variant = 'putih') {
+  const body0 = variant === 'hijau' ? 0x8a6a45 : 0xfdfaf0;
+  const root = new THREE.Group();
+  root.add(makeContactShadow(0.42, 0.52));
+  const bodyRig = new THREE.Group();
+  root.add(bodyRig);
+
+  const bodyMat = stdMat(body0, 0.8);
+  const billMat = stdMat(0xf29e4c, 0.5);
+  const legMat = stdMat(0xe8893c, 0.6);
+  const eyeMat = stdMat(0x151515, 0.25);
+
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.36, 18, 14), bodyMat);
+  body.scale.set(0.92, 0.82, 1.3);
+  body.position.set(0, 0.5, 0);
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 10), bodyMat);
+  chest.position.set(0, 0.54, 0.26);
+  bodyRig.add(body, chest);
+
+  const makeWing = (side) => {
+    const pv = new THREE.Group();
+    pv.position.set(side * 0.31, 0.58, 0);
+    const w = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), stdMat(variant === 'hijau' ? 0x6d4f30 : 0xece6d4, 0.8));
+    w.scale.set(0.3, 0.62, 1.15);
+    w.position.set(side * 0.03, -0.05, -0.05);
+    pv.add(w);
+    return pv;
+  };
+  const leftWing = makeWing(-1);
+  const rightWing = makeWing(1);
+  bodyRig.add(leftWing, rightWing);
+
+  const tailGroup = new THREE.Group();
+  tailGroup.position.set(0, 0.62, -0.42);
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.26, 8), bodyMat);
+  tail.rotation.x = -Math.PI / 2 + 0.7;
+  tail.position.set(0, 0.04, -0.08);
+  tailGroup.add(tail);
+  bodyRig.add(tailGroup);
+
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.72, 0.3);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.15, 0.3, 10), bodyMat);
+  neck.position.set(0, 0.14, 0.04);
+  const headMat = variant === 'hijau' ? stdMat(0x2f8f5a, 0.6) : bodyMat;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 12), headMat);
+  head.position.set(0, 0.34, 0.1);
+  const bill = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.2), billMat);
+  bill.position.set(0, 0.3, 0.3);
+  const billTip = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), billMat);
+  billTip.scale.set(1, 0.4, 0.9);
+  billTip.position.set(0, 0.3, 0.4);
+  headGroup.add(neck, head, bill, billTip);
+  addEyes(headGroup, eyeMat, 0.1, 0.4, 0.2, 0.028);
+  bodyRig.add(headGroup);
+
+  const legs = [];
+  [-0.12, 0.12].forEach((x) => {
+    const pv = new THREE.Group();
+    pv.position.set(x, 0.28, 0.04);
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.28, 6), legMat);
+    shin.position.y = -0.14;
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.025, 0.18), legMat);
+    foot.position.set(0, -0.27, 0.05);
+    pv.add(shin, foot);
+    bodyRig.add(pv);
+    legs.push(pv);
+  });
+
+  const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 1.2, 8), new THREE.MeshBasicMaterial({ visible: false }));
+  hit.position.y = 0.55;
+  root.add(hit);
+  const poisonAura = makePoisonAura(0.85);
+  const memorial = makeMemorial();
+  memorial.position.set(0.66, 0, 0);
+  root.add(poisonAura, memorial);
+
+  enableShadows(bodyRig);
+  root.userData = {
+    species: 'bebek',
+    bodyRig,
+    headGroup,
+    leftWing,
+    rightWing,
+    tailGroup,
+    legs,
+    poisonAura,
+    memorial,
+    badgeHeight: 1.4,
+    hitRadius: 0.7,
+    sleepDrop: 0.22,
+    eatX: 0.95,
+    biped: true,
+    tintMeshes: [body, chest, head],
+    baseColors: [body0, body0, variant === 'hijau' ? 0x2f8f5a : body0],
+    velX: 0,
+    velZ: 0
+  };
+  return root;
+}
+
+export function createRabbitModel(variant = 'putih') {
+  const col = variant === 'abu' ? 0x9b958c : 0xf6f2ea;
+  const inner = 0xf0b6b0;
+  const root = new THREE.Group();
+  root.add(makeContactShadow(0.4, 0.5));
+  const bodyRig = new THREE.Group();
+  root.add(bodyRig);
+  const bodyMat = stdMat(col, 0.92);
+  const pinkMat = stdMat(inner, 0.7);
+  const eyeMat = stdMat(0x1a1a1a, 0.2);
+
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 14), bodyMat);
+  body.scale.set(0.88, 0.9, 1.3);
+  body.position.set(0, 0.36, 0);
+  const haunch = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), bodyMat);
+  haunch.position.set(0, 0.34, -0.2);
+  bodyRig.add(body, haunch);
+
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.42, 0.3);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 12), bodyMat);
+  head.scale.set(0.95, 0.95, 1.05);
+  head.position.set(0, 0.1, 0.1);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 6), pinkMat);
+  nose.position.set(0, 0.08, 0.27);
+  headGroup.add(head, nose);
+  addEyes(headGroup, eyeMat, 0.1, 0.16, 0.2, 0.03);
+  const ears = [];
+  [-1, 1].forEach((sd) => {
+    const pv = new THREE.Group();
+    pv.position.set(sd * 0.07, 0.24, 0.04);
+    const outer = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), bodyMat);
+    outer.scale.set(0.05, 0.22, 0.09);
+    outer.position.y = 0.2;
+    const innerM = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), pinkMat);
+    innerM.scale.set(0.02, 0.17, 0.05);
+    innerM.position.set(0, 0.2, 0.03);
+    pv.add(outer, innerM);
+    pv.rotation.z = -sd * 0.18;
+    headGroup.add(pv);
+    ears.push(pv);
+  });
+  bodyRig.add(headGroup);
+
+  const tailGroup = new THREE.Group();
+  tailGroup.position.set(0, 0.36, -0.42);
+  const puff = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), stdMat(0xffffff, 0.95));
+  tailGroup.add(puff);
+  bodyRig.add(tailGroup);
+
+  const legs = [];
+  [[-0.12, 0.2, 0.2, 0.04], [0.12, 0.2, 0.2, 0.04], [-0.17, 0.22, -0.2, 0.06], [0.17, 0.22, -0.2, 0.06]].forEach(([x, y, z, r]) => {
+    const pv = new THREE.Group();
+    pv.position.set(x, y, z);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.8, r, y, 8), bodyMat);
+    leg.position.y = -y / 2;
+    const foot = new THREE.Mesh(new THREE.SphereGeometry(r * 1.2, 8, 6), bodyMat);
+    foot.scale.set(0.9, 0.5, 1.6);
+    foot.position.set(0, -y + 0.02, 0.03);
+    pv.add(leg, foot);
+    bodyRig.add(pv);
+    legs.push(pv);
+  });
+
+  const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 1.0, 8), new THREE.MeshBasicMaterial({ visible: false }));
+  hit.position.y = 0.5;
+  root.add(hit);
+  const poisonAura = makePoisonAura(0.7);
+  const memorial = makeMemorial();
+  memorial.position.set(0.6, 0, 0);
+  root.add(poisonAura, memorial);
+
+  enableShadows(bodyRig);
+  root.userData = {
+    species: 'kelinci',
+    bodyRig,
+    headGroup,
+    ears,
+    tailGroup,
+    legs,
+    poisonAura,
+    memorial,
+    badgeHeight: 1.1,
+    hitRadius: 0.62,
+    sleepDrop: 0.1,
+    eatX: 0.8,
+    hopper: true,
+    tintMeshes: [body, haunch, head],
+    baseColors: [col, col, col],
+    velX: 0,
+    velZ: 0
+  };
+  return root;
+}
+
 export function createAnimalModel(species, variant) {
-  if (species === 'ayam') return createChickenModel(variant);
-  if (species === 'sapi') return createCowModel(variant);
-  return createBuffaloModel(variant);
+  let m;
+  if (species === 'ayam') m = createChickenModel(variant);
+  else if (species === 'sapi') m = createCowModel(variant);
+  else if (species === 'kerbau') m = createBuffaloModel(variant);
+  else if (species === 'kambing') m = createGoatModel(variant);
+  else if (species === 'domba') m = createSheepModel(variant);
+  else if (species === 'kuda') m = createHorseModel(variant);
+  else if (species === 'bebek') m = createDuckModel(variant);
+  else if (species === 'kelinci') m = createRabbitModel(variant);
+  else m = createBuffaloModel(variant);
+  const u = m.userData;
+  if (u.eatX === undefined) u.eatX = species === 'ayam' ? 0.95 : 0.6;
+  if (u.sleepDrop === undefined) u.sleepDrop = species === 'ayam' ? 0.22 : 0.55;
+  if (species === 'ayam') u.biped = true;
+  u.shadow = m.children[0];
+  u.shadowBase = u.shadow.scale.clone();
+  u.baseBadge = u.badgeHeight;
+  u.baseHit = u.hitRadius;
+  return m;
 }
 
 export function updatePeternakAnimation(mesh, speedRatio, isActing, dt, elapsed) {
@@ -574,6 +1055,25 @@ export function updatePeternakAnimation(mesh, speedRatio, isActing, dt, elapsed)
   u.headGroup.rotation.x = damp(u.headGroup.rotation.x, moving ? -0.05 : Math.sin(elapsed * 1.4) * 0.03, 8, dt);
 }
 
+const SPECIES_MOTION = {
+  ayam: { max: 1.1, stride: 9.5, bob: 0.035 },
+  bebek: { max: 0.95, stride: 8.0, bob: 0.02 },
+  kelinci: { max: 1.6, stride: 7.5, bob: 0.0 },
+  kambing: { max: 1.0, stride: 7.0, bob: 0.01 },
+  domba: { max: 0.8, stride: 6.0, bob: 0.01 },
+  sapi: { max: 0.7, stride: 5.6, bob: 0.0 },
+  kerbau: { max: 0.65, stride: 5.2, bob: 0.0 },
+  kuda: { max: 1.5, stride: 6.5, bob: 0.0 }
+};
+export function getSpeciesMotion(species) {
+  return SPECIES_MOTION[species] || SPECIES_MOTION.sapi;
+}
+
+const DIRT = new THREE.Color(0x6b5232);
+const GREY = new THREE.Color(0x8d8d86);
+const _tmpCol = new THREE.Color();
+const ease = (t) => t * t * (3 - 2 * t);
+
 export function updateAnimalAnimation(mesh, state, dt, elapsed) {
   const u = mesh.userData;
   if (!u || !u.bodyRig) return;
@@ -582,6 +1082,8 @@ export function updateAnimalAnimation(mesh, state, dt, elapsed) {
   const isPoisoned = state.status === 'poisoned';
   const isSick = state.status === 'sick' || state.health < 45;
   const isHungry = state.hunger < 35 || state.hydration < 35;
+  const seed = u.animSeed || 0;
+  const act = isDead ? 'dead' : (state.activity || 'idle');
 
   u.memorial.visible = isDead;
   u.poisonAura.visible = isPoisoned && !isDead;
@@ -598,6 +1100,43 @@ export function updateAnimalAnimation(mesh, state, dt, elapsed) {
     });
   }
 
+  // ---- Pertumbuhan bertahap & kondisi tubuh (skala, proporsi kepala, berat) ----
+  const gT = Math.max(0, Math.min(1, state.growthT ?? 1));
+  const targetScale = 0.42 + ease(gT) * 0.58;
+  if (u.curScale === undefined) u.curScale = targetScale;
+  u.curScale = damp(u.curScale, targetScale, 1.5, dt);
+  const wN = Math.max(0, Math.min(1, (state.weight ?? 56) / 100));
+  const targetW = 0.84 + wN * 0.32;
+  if (u.curW === undefined) u.curW = targetW;
+  u.curW = damp(u.curW, targetW, 1.2, dt);
+  const breath = Math.sin(elapsed * (act === 'sleep' ? 1.3 : 2.1) + seed) * (act === 'sleep' ? 0.022 : 0.01);
+  u.bodyRig.scale.set(u.curScale * u.curW, u.curScale * (1 + breath), u.curScale * (1 + (u.curW - 1) * 0.55));
+  if (u.shadow) u.shadow.scale.set(u.shadowBase.x * (0.55 + 0.45 * u.curScale), u.shadowBase.y * (0.55 + 0.45 * u.curScale), 1);
+  const headRatio = 1 + (1 - ease(gT)) * 0.42;
+  u.headGroup.scale.setScalar(damp(u.headGroup.scale.x, headRatio, 2, dt));
+  if (u.horns && u.horns.length) {
+    const hT = ease(Math.max(0, (gT - 0.12) / 0.88));
+    u.horns.forEach((h) => {
+      h.visible = hT > 0.06;
+      h.scale.setScalar(0.15 + hT * 0.85);
+    });
+  }
+  if (u.woolPuffs && u.woolPuffs.length) {
+    const wS = 0.68 + ease(gT) * 0.32;
+    u.woolPuffs.forEach((p) => p.scale.setScalar(wS));
+  }
+  if (u.maneParts && u.maneParts.length) {
+    const mS = 0.35 + ease(gT) * 0.65;
+    u.maneParts.forEach((p) => p.scale.setScalar(mS));
+  }
+  if (u.combParts && u.combParts.length) {
+    const cS = 0.35 + ease(gT) * 0.65;
+    u.combParts.forEach((p) => p.scale.setScalar(cS));
+  }
+  u.badgeHeight = u.baseBadge * (0.55 + 0.45 * u.curScale);
+  u.hitRadius = u.baseHit * (0.6 + 0.4 * u.curScale);
+
+  // ---- Warna: kotor, sakit, racun, mati ----
   if (!u.clonedTint) {
     u.clonedTint = true;
     u.tintMeshes = u.tintMeshes.map((m) => {
@@ -605,8 +1144,11 @@ export function updateAnimalAnimation(mesh, state, dt, elapsed) {
       return m;
     });
   }
+  const dirt = Math.max(0, Math.min(1, (65 - (state.cleanliness ?? 80)) / 65)) * 0.55;
   u.tintMeshes.forEach((m, i) => {
-    const base = new THREE.Color(u.baseColors[i]);
+    const base = _tmpCol.set(u.baseColors[i]);
+    if (dirt > 0.01) base.lerp(DIRT, dirt);
+    if (isSick && !isPoisoned && !isDead) base.lerp(GREY, 0.18);
     if (isDead) {
       base.lerp(new THREE.Color(0x7c7a74), 0.52);
       m.material.emissive.setHex(0x000000);
@@ -624,58 +1166,131 @@ export function updateAnimalAnimation(mesh, state, dt, elapsed) {
 
   if (isDead) {
     u.bodyRig.rotation.z = damp(u.bodyRig.rotation.z, Math.PI / 2, 4.5, dt);
-    u.bodyRig.position.y = damp(u.bodyRig.position.y, u.species === 'ayam' ? -0.18 : -0.42, 4.5, dt);
+    u.bodyRig.position.y = damp(u.bodyRig.position.y, u.biped ? 0.25 * u.curScale : 0.62 * u.curScale, 4.5, dt);
     u.bodyRig.rotation.x = damp(u.bodyRig.rotation.x, 0, 5, dt);
     return;
   }
 
+  const mo = getSpeciesMotion(u.species);
   const speed = Math.hypot(u.velX || 0, u.velZ || 0);
-  const maxSpd = u.species === 'ayam' ? 1.1 : 0.7;
-  const speedRatio = Math.min(1, speed / maxSpd);
-  const phase = elapsed * (u.species === 'ayam' ? 9.5 : 5.6) + (u.animSeed || 0);
+  const speedRatio = Math.min(1, speed / mo.max);
+  const phase = elapsed * mo.stride * (0.6 + speedRatio * 0.6) + seed;
+
+  const sleeping = act === 'sleep';
+  const eating = act === 'eat';
+  const drinking = act === 'drink';
+  const alert = act === 'alert';
+  const playing = act === 'play';
+  const react = u.react > 0 ? Math.min(1, u.react) : 0;
+  if (u.react > 0) u.react -= dt;
 
   let targetRotZ = 0;
   let targetPosX = 0;
-  let targetPosY = Math.sin(elapsed * 2.1 + (u.animSeed || 0)) * 0.015;
+  let targetPosY = Math.sin(elapsed * 2.1 + seed) * 0.015;
   let targetHeadX = 0;
   let targetHeadY = 0;
+  let targetRotX = 0;
+  let tailSpeed = 3.0;
+  let tailAmp = 0.22;
 
-  if (isPoisoned) {
-    targetRotZ = Math.sin(elapsed * 4.5 + (u.animSeed || 0)) * 0.1;
+  if (sleeping) {
+    targetPosY = -u.sleepDrop * u.curScale * 0.65;
+    targetHeadX = u.biped ? 0.42 : 0.48;
+    targetHeadY = u.biped ? 0.0 : 0.36;
+    tailAmp = 0.04;
+  } else if (isPoisoned) {
+    targetRotZ = Math.sin(elapsed * 4.5 + seed) * 0.1;
     targetPosY = Math.sin(elapsed * 6.5) * 0.025;
     targetHeadX = 0.32 + Math.sin(elapsed * 3.5) * 0.08;
     targetHeadY = Math.sin(elapsed * 3.0) * 0.22;
+    tailSpeed = 1.1;
   } else if (isSick) {
     targetPosX = Math.sin(elapsed * 18) * 0.014;
-    targetHeadX = 0.26;
-  } else if (u.species === 'ayam') {
-    const peck = speedRatio < 0.15 && Math.sin(elapsed * 1.3 + (u.animSeed || 0)) > 0.72;
+    targetHeadX = 0.38;
+    targetPosY -= 0.02;
+    tailAmp = 0.06;
+  } else if (eating) {
+    targetHeadX = u.eatX + (u.biped ? Math.abs(Math.sin(elapsed * 10)) * -0.28 : Math.sin(elapsed * 8) * 0.07);
+    targetHeadY = Math.sin(elapsed * 4.2 + seed) * 0.08;
+    tailSpeed = 4.5;
+  } else if (drinking) {
+    targetHeadX = u.eatX + Math.sin(elapsed * 3.2) * 0.05;
+    tailSpeed = 2.0;
+    tailAmp = 0.1;
+  } else if (react > 0) {
+    // Reaksi saat dielus/dirawat: kepala terangkat, menggoyang ekor, melompat kecil
+    targetHeadX = -0.28 * react;
+    targetHeadY = Math.sin(elapsed * 6) * 0.25 * react;
+    targetPosY += Math.abs(Math.sin(elapsed * 9)) * 0.06 * react;
+    tailSpeed = 11;
+    tailAmp = 0.5;
+  } else if (alert) {
+    targetHeadX = -0.22;
+    targetHeadY = Math.sin(elapsed * 2.4 + seed) * 0.35;
+    tailSpeed = 6;
+  } else if (playing) {
+    targetPosY += Math.abs(Math.sin(elapsed * 7 + seed)) * 0.16;
+    targetRotX = -0.1 + Math.sin(elapsed * 7 + seed) * 0.12;
+    targetHeadX = -0.12;
+    tailSpeed = 10;
+    tailAmp = 0.4;
+  } else if (u.species === 'ayam' || u.species === 'bebek') {
+    const peck = speedRatio < 0.15 && Math.sin(elapsed * 1.3 + seed) > 0.72;
     targetHeadX = peck ? 0.58 + Math.sin(elapsed * 12) * 0.14 : Math.sin(phase * 0.3) * 0.07;
-    targetHeadY = Math.sin(elapsed * 1.1 + (u.animSeed || 0)) * 0.24;
-    const flap = (speedRatio > 0.3 || Math.sin(elapsed * 0.8 + (u.animSeed || 0)) > 0.86) ? Math.abs(Math.sin(elapsed * 11)) * 0.38 : 0;
+    targetHeadY = Math.sin(elapsed * 1.1 + seed) * 0.24;
+    const flap = (speedRatio > 0.3 && u.species === 'ayam') || Math.sin(elapsed * 0.8 + seed) > 0.86 ? Math.abs(Math.sin(elapsed * 11)) * 0.38 : 0;
     u.leftWing.rotation.z = damp(u.leftWing.rotation.z, -flap, 10, dt);
     u.rightWing.rotation.z = damp(u.rightWing.rotation.z, flap, 10, dt);
-    targetPosY += Math.abs(Math.sin(phase)) * 0.035 * speedRatio;
+    targetPosY += Math.abs(Math.sin(phase)) * mo.bob * speedRatio;
+    if (u.species === 'bebek') targetRotZ = Math.sin(phase) * 0.12 * speedRatio; // goyang jalan bebek
+  } else if (u.hopper) {
+    targetPosY += Math.abs(Math.sin(phase * 0.8)) * 0.16 * speedRatio;
+    targetRotX = -Math.sin(phase * 0.8) * 0.14 * speedRatio;
+    targetHeadX = Math.sin(elapsed * 6 + seed) > 0.8 ? 0.15 : Math.sin(elapsed * 1.5 + seed) * 0.05; // hidung bergerak
   } else {
-    targetHeadX = speedRatio < 0.15 && Math.sin(elapsed * 0.85 + (u.animSeed || 0)) > 0.52
-      ? 0.32 + Math.sin(elapsed * 2.5) * 0.05
-      : (isHungry ? 0.16 : 0.02) + Math.sin(elapsed * 1.4 + (u.animSeed || 0)) * 0.04;
-    targetHeadY = Math.sin(elapsed * 0.9 + (u.animSeed || 0)) * (isHungry ? 0.28 : 0.14);
+    targetHeadX = speedRatio < 0.15 && Math.sin(elapsed * 0.85 + seed) > 0.52
+      ? u.eatX * 0.55 + Math.sin(elapsed * 2.5) * 0.05
+      : (isHungry ? 0.16 : 0.02) + Math.sin(elapsed * 1.4 + seed) * 0.04;
+    targetHeadY = Math.sin(elapsed * 0.9 + seed) * (isHungry ? 0.28 : 0.14);
+    targetPosY += Math.abs(Math.sin(phase)) * mo.bob * speedRatio;
   }
 
   u.bodyRig.rotation.z = damp(u.bodyRig.rotation.z, targetRotZ, 7, dt);
+  u.bodyRig.rotation.x = damp(u.bodyRig.rotation.x, targetRotX, 8, dt);
   u.bodyRig.position.x = damp(u.bodyRig.position.x, targetPosX, 9, dt);
-  u.bodyRig.position.y = damp(u.bodyRig.position.y, targetPosY, 9, dt);
+  u.bodyRig.position.y = damp(u.bodyRig.position.y, targetPosY, sleeping ? 3.5 : 9, dt);
   u.headGroup.rotation.x = damp(u.headGroup.rotation.x, targetHeadX, 6.5, dt);
   u.headGroup.rotation.y = damp(u.headGroup.rotation.y, targetHeadY, 6, dt);
 
   if (u.tailGroup) {
-    u.tailGroup.rotation.z = damp(u.tailGroup.rotation.z, Math.sin(elapsed * (isPoisoned ? 1.1 : 3.0) + (u.animSeed || 0)) * 0.22, 8, dt);
+    u.tailGroup.rotation.z = damp(u.tailGroup.rotation.z, Math.sin(elapsed * tailSpeed + seed) * tailAmp, 8, dt);
+  }
+  if (u.ears) {
+    const twitch = Math.sin(elapsed * 9 + seed) > 0.93 ? 0.35 : 0;
+    u.ears.forEach((e, i) => {
+      const sd = i === 0 ? -1 : 1;
+      const base = sleeping ? sd * -0.9 : isSick ? sd * -0.7 : -sd * 0.18 + (alert ? sd * 0.2 : 0);
+      e.rotation.z = damp(e.rotation.z, base + twitch * sd, 10, dt);
+    });
+  }
+  if (u.species !== 'ayam' && u.species !== 'bebek') {
+    // sayap hanya untuk unggas; abaikan
+  } else if (sleeping || eating) {
+    u.leftWing.rotation.z = damp(u.leftWing.rotation.z, 0, 8, dt);
+    u.rightWing.rotation.z = damp(u.rightWing.rotation.z, 0, 8, dt);
   }
 
   u.legs.forEach((leg, idx) => {
-    const dir = idx % 2 === 0 ? 1 : -1;
-    const legTarget = Math.sin(phase) * 0.34 * speedRatio * dir;
-    leg.rotation.x = damp(leg.rotation.x, legTarget, 10, dt);
+    let legTarget;
+    if (sleeping) {
+      legTarget = u.biped ? 0.95 : (idx < 2 ? -0.95 : 0.95);
+      if (u.hopper) legTarget = idx < 2 ? -0.75 : 0.85;
+    } else if (u.hopper) {
+      legTarget = Math.sin(phase * 0.8) * 0.55 * speedRatio * (idx < 2 ? 1 : -1);
+    } else {
+      const dir = idx % 2 === 0 ? 1 : -1;
+      legTarget = Math.sin(phase) * 0.34 * speedRatio * dir;
+    }
+    leg.rotation.x = damp(leg.rotation.x, legTarget, sleeping ? 4 : 10, dt);
   });
 }

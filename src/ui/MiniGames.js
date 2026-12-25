@@ -6,7 +6,8 @@ import {
   LEVELS,
   ITEMS,
   ADOPTABLE_ANIMALS,
-  SPECIES_INFO
+  SPECIES_INFO,
+  TRAITS
 } from '../data/content.js';
 import { audio } from '../game/AudioManager.js';
 
@@ -507,13 +508,18 @@ export class ModalController {
         ${ADOPTABLE_ANIMALS.map((a) => {
           const owned = this.engine.state.animals.some((x) => x.id === a.id && x.status !== 'dead');
           const locked = this.engine.state.level < a.unlockLevel;
+          const tr = TRAITS[a.trait] || TRAITS.calm;
           return `
             <div class="item-card">
               <div class="item-top">
                 <strong>${SPECIES_INFO[a.species].icon} ${esc(a.name)} — ${esc(a.breed)}</strong>
                 <span class="item-stock">${owned ? 'Sudah Dimiliki' : locked ? `Level ${a.unlockLevel}` : `${a.cost} Koin`}</span>
               </div>
-              <div class="item-label">Karakter psikologis: ${esc(a.personality)}. ${esc(SPECIES_INFO[a.species].careTip)}</div>
+              <div class="id-strip" style="margin:2px 0;">
+                <span class="id-chip stage">🌱 Baru Lahir</span>
+                <span class="id-chip">${tr.icon} ${esc(tr.label)}</span>
+              </div>
+              <div class="item-label">Bergabung sebagai <strong>Baru Lahir</strong> (tumbuh bertahap). ${esc(a.personality)}. ${esc(SPECIES_INFO[a.species].careTip)}</div>
               <button type="button" class="btn btn-amber" data-adopt="${a.id}" ${(owned || locked) ? 'disabled' : ''}>
                 ${owned ? 'Sudah di Peternakan' : locked ? `Terbuka di Level ${a.unlockLevel}` : `Adopsi (${a.cost} Koin)`}
               </button>
@@ -526,6 +532,8 @@ export class ModalController {
           const res = this.engine.adoptAnimal(b.getAttribute('data-adopt'));
           if (this.callbacks.onToast) this.callbacks.onToast(res.message, res.ok ? 'good' : 'danger');
           if (this.callbacks.onSyncScene) this.callbacks.onSyncScene();
+          const hdr = this.mountEl.querySelector('.modal-header p');
+          if (hdr) hdr.textContent = `Saldo Koin: ${this.engine.state.coins} koin — Belanja pakan aman & adopsi ternak baru`;
           renderAdopt();
         });
       });

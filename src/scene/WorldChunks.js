@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { inPenRect } from './layout.js';
 
 export const CHUNK_SIZE = 16;
 export const CHUNK_MIN = -3;
@@ -416,6 +417,7 @@ export class WorldChunkManager {
       for (let i = 0; i < treeCount; i++) {
         const tx = center.x + (rng() - 0.5) * (CHUNK_SIZE - 3.2);
         const tz = center.z + (rng() - 0.5) * (CHUNK_SIZE - 3.2);
+        if (inPenRect(tx, tz, 1.4) || Math.abs(tx - 13.8) < 2.6) continue;
         const sc = 0.85 + rng() * 0.55;
         if (rng() > 0.32) this._addTree(group, tx, tz, sc);
         else this._addPalm(group, tx, tz, sc);
@@ -426,6 +428,7 @@ export class WorldChunkManager {
       for (let i = 0; i < 4; i++) {
         const fx = center.x + (rng() - 0.5) * (CHUNK_SIZE - 2.4);
         const fz = center.z + (rng() - 0.5) * (CHUNK_SIZE - 2.4);
+        if (inPenRect(fx, fz, 1.0) || Math.abs(fx - 13.8) < 2.4) continue;
         const f = new THREE.Mesh(
           this._geo('flower', () => new THREE.DodecahedronGeometry(0.16, 0)),
           this._mat(flowerColors[i % flowerColors.length], 0.72)
@@ -508,7 +511,7 @@ export class WorldChunkManager {
     if (x < -16 && z < 4) return 'Balai Desa';
     if (z < -16 && Math.abs(x) < 12) return 'Pos Kesehatan';
     if (z > 14 && x < -6) return 'Warung Koperasi';
-    if (Math.hypot(x, z) < 13.5) return 'Kandang Utama';
+    if (Math.hypot(x, z) < 17.5) return 'Kandang Utama';
     return 'Padang Hijau Nusantara';
   }
 

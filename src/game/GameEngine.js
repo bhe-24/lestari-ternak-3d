@@ -3,19 +3,65 @@ import {
   INITIAL_ANIMALS,
   ADOPTABLE_ANIMALS,
   ITEM_MAP,
-  SPECIES_INFO
+  SPECIES_INFO,
+  TRAIT_KEYS,
+  growthInfo
 } from '../data/content.js';
 import { DEFAULT_CHARACTER } from '../scene/CharacterModel.js';
-import { audio } from './AudioManager.js';
+import { audio, DEFAULT_AUDIO_SETTINGS } from './AudioManager.js';
 
 const STORAGE_KEY = 'lestari_ternak_3d_v1';
+
+function mergeAudioSettings(base, partial) {
+  return {
+    ...DEFAULT_AUDIO_SETTINGS,
+    ...(base || {}),
+    ...(partial || {}),
+    muted: {
+      ...DEFAULT_AUDIO_SETTINGS.muted,
+      ...(base?.muted || {}),
+      ...(partial?.muted || {})
+    }
+  };
+}
 
 function clamp(v, min = 0, max = 100) {
   return Math.max(min, Math.min(max, v));
 }
 
+function hashStr(s) {
+  let h = 7;
+  for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0;
+  return Math.abs(h);
+}
+
+const DAY_SECONDS = 95;
+
+// Mengisi kolom Fase 2 pada data hewan (aman untuk save lama). Save lama dianggap hewan dewasa.
+export function withAnimalDefaults(a) {
+  const d = {
+    uid: `LT-${hashStr(a.id).toString(36).toUpperCase().slice(0, 5)}`,
+    ageDays: 14,
+    cleanliness: 82,
+    energy: 85,
+    comfort: 80,
+    weight: 56,
+    bond: 35,
+    trait: TRAIT_KEYS[hashStr(a.id) % TRAIT_KEYS.length],
+    careHistory: [],
+    activity: 'idle'
+  };
+  Object.keys(d).forEach((k) => {
+    if (a[k] === undefined || a[k] === null) a[k] = d[k];
+  });
+  a.stage = growthInfo(a).stage;
+  a.activity = 'idle';
+  return a;
+}
+
 function makeInitialState() {
   return {
+    schemaVersion: 2,
     started: false,
     level: 1,
     xp: 0,
@@ -25,9 +71,10 @@ function makeInitialState() {
     character: { ...DEFAULT_CHARACTER },
     settings: {
       quality: 'medium', // low | medium | high
-      targetFps: 60      // 30 | 60
+      targetFps: 60,     // 30 | 60
+      audio: mergeAudioSettings(DEFAULT_AUDIO_SETTINGS)
     },
-    animals: INITIAL_ANIMALS.map((a) => ({
+    animals: INITIAL_ANIMALS.map((a) => withAnimalDefaults({
       ...a,
       health: 92,
       hunger: 82,
@@ -45,6 +92,8 @@ function makeInitialState() {
       jagung_pipil: 2,
       rumput_gajah: 3,
       jerami_fermentasi: 1,
+      wortel_segar: 3,
+      kangkung_air: 3,
       air_sumur: 4,
       vitamin_ternak: 1,
       penawar_racun: 2,
@@ -71,7 +120,7 @@ function makeInitialState() {
       {
         day: 1,
         type: 'info',
-        text: 'Selamat datang, Peternak! Rawat Si Jago, Si Putih, Melati, dan Bima dengan penuh kasih sayang serta baca setiap label pakan dengan teliti.'
+        text: 'Selamat datang, Peternak! Rawat seluruh ternak di peternakanmu dengan penuh kasih sayang serta baca setiap label pakan dengan teliti.'
       }
     ],
     missions: {
@@ -104,7 +153,37 @@ export class GameEngine {
       const parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.animals) || parsed.animals.length === 0) return null;
       parsed.character = { ...DEFAULT_CHARACTER, ...(parsed.character || {}) };
-      parsed.settings = { quality: 'medium', targetFps: 60, ...(parsed.settings || {}) };
+      parsed.settings = {
+        quality: 'medium',
+        targetFps: 60,
+        ...(parsed.settings || {}),
+        audio: mergeAudioSettings(DEFAULT_AUDIO_SETTINGS, parsed.settings?.audio)
+      };
+      parsed.animals.forEach(withAnimalDefaults);
+      if (!parsed.schemaVersion || parsed.schemaVersion < 2) {
+        parsed.inventory = parsed.inventory || {};
+        INITIAL_ANIMALS.forEach((starter) => {
+          const hasSpecies = parsed.animals.some((a) => a.species === starter.species);
+          if (!hasSpecies) {
+            parsed.animals.push(withAnimalDefaults({
+              ...starter,
+              health: 92,
+              hunger: 82,
+              hydration: 84,
+              calmness: 88,
+              status: 'healthy',
+              poisonTimer: 0,
+              poisonReason: '',
+              deathReason: '',
+              harvestProgress: 0.25,
+              harvestReady: false
+            }));
+          }
+        });
+        parsed.inventory.wortel_segar = Math.max(parsed.inventory.wortel_segar || 0, 2);
+        parsed.inventory.kangkung_air = Math.max(parsed.inventory.kangkung_air || 0, 2);
+        parsed.schemaVersion = 2;
+      }
       return parsed;
     } catch {
       return null;
@@ -227,6 +306,29 @@ export class GameEngine {
       a.hydration = clamp(a.hydration - 0.16 * dt);
       a.calmness = clamp(a.calmness - 0.1 * dt);
 
+      // --- Fase 2: pertumbuhan, energi, kebersihan, berat, kenyamanan ---
+      const growMult = a.hunger > 35 && a.hydration > 35 && a.health > 40 ? 1 : 0.35;
+      a.ageDays += (dt / DAY_SECONDS) * growMult;
+      const sleeping = a.activity === 'sleep';
+      a.energy = clamp(a.energy + (sleeping ? 0.55 : -0.05) * dt);
+      a.cleanliness = clamp(a.cleanliness - (sleeping ? 0.02 : 0.045) * dt);
+      if (a.hunger < 25) a.weight = clamp(a.weight - 0.05 * dt);
+      else if (a.hunger > 55) a.weight = clamp(a.weight + Math.sign(58 - a.weight) * Math.min(0.012 * dt, Math.abs(58 - a.weight)));
+      const comfortTarget = a.cleanliness * 0.4 + a.calmness * 0.3 + a.energy * 0.3;
+      a.comfort = clamp(a.comfort + (comfortTarget - a.comfort) * Math.min(1, 0.05 * dt));
+      a.bond = clamp(a.bond - 0.004 * dt);
+      const grown = growthInfo(a);
+      if (a.stage !== grown.stage) {
+        const prev = a.stage;
+        a.stage = grown.stage;
+        if (prev) {
+          this._hist(a, `Tumbuh menjadi ${grown.label}.`);
+          this.logJournal(`${a.name} tumbuh menjadi ${grown.label}!`, 'good');
+          audio.play('levelup');
+          if (this.callbacks.onGrowth) this.callbacks.onGrowth(a, grown);
+        }
+      }
+
       if (a.status === 'poisoned') {
         a.poisonTimer = Math.max(0, a.poisonTimer - dt);
         a.health = clamp(a.health - 1.35 * dt);
@@ -234,9 +336,9 @@ export class GameEngine {
       } else {
         if (a.hunger < 12 || a.hydration < 12) {
           a.health = clamp(a.health - 0.85 * dt);
-        } else if (a.hunger > 50 && a.hydration > 50 && a.calmness > 45) {
+        } else if (a.hunger > 50 && a.hydration > 50 && a.calmness > 45 && a.cleanliness > 20) {
           a.health = clamp(a.health + 0.35 * dt);
-          if (!a.harvestReady) {
+          if (!a.harvestReady && grown.stage === 'adult') {
             a.harvestProgress += 0.024 * dt;
             if (a.harvestProgress >= 1) {
               a.harvestProgress = 1;
@@ -246,10 +348,12 @@ export class GameEngine {
           }
         }
 
+        if (a.cleanliness < 20 || a.energy < 8) a.health = clamp(a.health - 0.12 * dt);
+
         // Update derived status
         if (a.health < 45) a.status = 'sick';
         else if (a.hunger < 30 || a.hydration < 30) a.status = 'hungry';
-        else if (a.calmness < 35) a.status = 'stressed';
+        else if (a.calmness < 35 || a.comfort < 28) a.status = 'stressed';
         else a.status = 'healthy';
       }
 
@@ -272,6 +376,45 @@ export class GameEngine {
       this.save();
     }
     if (changed) this._emit();
+  }
+
+  _hist(animal, text) {
+    animal.careHistory = animal.careHistory || [];
+    animal.careHistory.unshift({ day: this.state.day, text });
+    if (animal.careHistory.length > 14) animal.careHistory.length = 14;
+  }
+
+  renameAnimal(animalId, rawName) {
+    const animal = this.state.animals.find((a) => a.id === animalId);
+    const name = String(rawName || '').replace(/\s+/g, ' ').trim().slice(0, 18);
+    if (!animal) return { ok: false, message: 'Ternak tidak ditemukan.' };
+    if (name.length < 2) return { ok: false, message: 'Nama minimal 2 huruf.' };
+    const old = animal.name;
+    animal.name = name;
+    this._hist(animal, `Diberi nama baru: ${name} (sebelumnya ${old}).`);
+    this.logJournal(`${old} kini diberi nama ${name}.`, 'info');
+    this.save();
+    this._emit();
+    return { ok: true, message: `Nama diubah menjadi ${name}.` };
+  }
+
+  groomAnimal(animalId) {
+    const animal = this.state.animals.find((a) => a.id === animalId);
+    if (!animal || animal.status === 'dead') return null;
+    animal.cleanliness = clamp(animal.cleanliness + 38);
+    animal.calmness = clamp(animal.calmness + 8);
+    animal.comfort = clamp(animal.comfort + 10);
+    animal.bond = clamp(animal.bond + 3);
+    this.state.missions.caredFirst = true;
+    this.addPsych({ ketelitian: 3, empati: 2 });
+    this.addXP(13);
+    this._hist(animal, 'Disikat dan dibersihkan oleh Peternak.');
+    this.logJournal(`Peternak menyikat dan membersihkan ${animal.name}.`, 'good');
+    audio.play('groom');
+    if (this.callbacks.onCareEffect) this.callbacks.onCareEffect(animal.id, 'groom');
+    this.save();
+    this._emit();
+    return `${animal.name} bersih dan nyaman! (+Kebersihan, +13 XP)`;
   }
 
   useItemOnAnimal(animalId, itemId) {
@@ -336,6 +479,12 @@ export class GameEngine {
       animal.status = animal.hunger < 30 || animal.hydration < 30 ? 'hungry' : 'healthy';
     }
 
+    if (item.effects.hunger) {
+      // Terlalu kenyang -> berat badan naik perlahan; pakan saat lapar memulihkan berat badan.
+      const overfed = animal.hunger >= 98;
+      animal.weight = clamp(animal.weight + item.effects.hunger * (overfed ? 0.12 : 0.05));
+    }
+    this._hist(animal, `Diberi ${item.name}.`);
     this.addPsych({ ketelitian: 2, empati: 2 });
     this.addXP(15);
     this.logJournal(`${animal.name} diberi ${item.name} yang aman dan bersih.`, 'good');
@@ -353,11 +502,15 @@ export class GameEngine {
     if (!animal || animal.status === 'dead') return null;
     animal.calmness = clamp(animal.calmness + 22);
     animal.health = clamp(animal.health + 4);
+    animal.bond = clamp(animal.bond + 6);
+    animal.comfort = clamp(animal.comfort + 5);
+    this._hist(animal, 'Dielus dan ditenangkan oleh Peternak.');
     this.state.missions.caredFirst = true;
     this.addPsych({ empati: 4, regulasiEmosi: 3 });
     this.addXP(12);
     this.logJournal(`Peternak menenangkan dan mengelus ${animal.name} dengan lembut.`, 'good');
-    audio.playAnimalSound(animal.species);
+    audio.play('pet');
+    audio.playAnimalSound(animal.species, { distance: 1, growthT: growthInfo(animal).t });
     if (this.callbacks.onCareEffect) this.callbacks.onCareEffect(animal.id, 'heart');
     this.save();
     this._emit();
@@ -369,6 +522,8 @@ export class GameEngine {
     if (!animal || animal.status === 'dead') return null;
     animal.calmness = clamp(animal.calmness + 15);
     animal.health = clamp(animal.health + 8);
+    animal.cleanliness = clamp(animal.cleanliness + 22);
+    this._hist(animal, 'Area kandang dibersihkan.');
     this.state.missions.caredFirst = true;
     this.addPsych({ ketelitian: 4 });
     this.addXP(14);
@@ -386,11 +541,12 @@ export class GameEngine {
     const info = SPECIES_INFO[animal.species];
     animal.harvestReady = false;
     animal.harvestProgress = 0;
+    this._hist(animal, `Panen ${info.produceName}.`);
     this.state.coins += info.produceValue;
     this.state.stats.harvestCount += 1;
     this.addXP(20);
     this.logJournal(`Panen ${info.produceName} dari ${animal.name}: +${info.produceValue} koin!`, 'good');
-    audio.play('coin');
+    audio.play('harvest');
     if (this.callbacks.onCareEffect) this.callbacks.onCareEffect(animal.id, 'levelup');
     this.save();
     this._emit();
@@ -427,6 +583,11 @@ export class GameEngine {
       variant: tpl.variant,
       breed: tpl.breed,
       personality: tpl.personality,
+      trait: tpl.trait,
+      uid: `LT-${(Date.now().toString(36) + Math.random().toString(36).slice(2, 4)).slice(-6).toUpperCase()}`,
+      ageDays: 0.15 * (SPECIES_INFO[tpl.species].growthFactor || 1),
+      weight: 38,
+      careHistory: [{ day: this.state.day, text: `Diadopsi ke peternakan (${tpl.breed}).` }],
       homeOffset: { x: (Math.random() - 0.5) * 2.4, z: (Math.random() - 0.5) * 1.8 },
       health: 95,
       hunger: 85,
@@ -439,9 +600,10 @@ export class GameEngine {
       harvestProgress: 0.25,
       harvestReady: false
     });
+    withAnimalDefaults(this.state.animals[this.state.animals.length - 1]);
     this.addXP(25);
     this.logJournal(`Mengadopsi ${tpl.name} (${tpl.breed}) ke peternakan!`, 'good');
-    audio.playAnimalSound(tpl.species);
+    audio.playAnimalSound(tpl.species, { distance: 1, growthT: 0.05 });
     this.save();
     this._emit();
     return { ok: true, message: `${tpl.name} kini bergabung di peternakanmu!` };
@@ -454,7 +616,16 @@ export class GameEngine {
   }
 
   updateSettings(partial) {
-    this.state.settings = { quality: 'medium', targetFps: 60, ...this.state.settings, ...partial };
+    const nextAudio = partial.audio
+      ? mergeAudioSettings(this.state.settings.audio, partial.audio)
+      : mergeAudioSettings(this.state.settings.audio);
+    this.state.settings = {
+      quality: 'medium',
+      targetFps: 60,
+      ...this.state.settings,
+      ...partial,
+      audio: nextAudio
+    };
     this.save();
     this._emit();
   }
@@ -477,6 +648,14 @@ export class GameEngine {
       id: `${old.species}-${Date.now()}`,
       name: `${baseName} ${suffix}`,
       generation: nextGen,
+      uid: `LT-${(Date.now().toString(36) + Math.random().toString(36).slice(2, 4)).slice(-6).toUpperCase()}`,
+      ageDays: 0.2 * (SPECIES_INFO[old.species].growthFactor || 1),
+      weight: 40,
+      cleanliness: 90,
+      energy: 85,
+      comfort: 80,
+      bond: 20,
+      careHistory: [{ day: this.state.day, text: 'Lahir sebagai pengganti di peternakan.' }],
       health: 90,
       hunger: 80,
       hydration: 80,
@@ -488,6 +667,7 @@ export class GameEngine {
       harvestProgress: 0.1,
       harvestReady: false
     };
+    withAnimalDefaults(this.state.animals[idx]);
     this.logJournal(`Memulai lembaran baru bersama ${this.state.animals[idx].name} dengan komitmen merawat lebih teliti.`, 'info');
     audio.play('heal');
     this.save();
@@ -551,7 +731,7 @@ export class GameEngine {
 
   getActiveMission() {
     if (!this.state.missions.caredFirst) {
-      return 'Misi 1: Gerakkan Peternak mendekati Ayam, Sapi, atau Kerbau untuk merawat & memberi pakan aman.';
+      return 'Misi 1: Gerakkan Peternak mendekati hewan ternak di kandang untuk merawat, mengelus, & memberi pakan aman.';
     }
     if (!this.state.missions.playedMiniGame) {
       return 'Misi 2: Buka tombol Mini-Game untuk mengasah literasi membaca, menyimak audio, dan psikologi.';

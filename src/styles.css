@@ -1032,3 +1032,203 @@ html, body {
     max-height: 48vh;
   }
 }
+
+/* Phase 2: Animal identity, 7 body-condition metrics, inline rename, history & audio mixer */
+.sheet-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon-edit-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+}
+.icon-edit-btn:active { transform: scale(0.92); }
+
+.rename-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px;
+}
+.rename-row input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--cream);
+}
+
+.id-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.id-chip {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+}
+.id-chip.stage {
+  background: var(--emerald-soft);
+  border-color: rgba(30, 86, 49, 0.25);
+  color: var(--emerald-dark);
+}
+.id-chip.act {
+  background: var(--amber-soft);
+  border-color: #e6c67e;
+  color: #6b3f07;
+}
+
+.growth-box {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 9px;
+}
+.growth-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--emerald-dark);
+  margin-bottom: 4px;
+}
+
+.metric-grid-compact {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.metric-grid-compact .metric-box {
+  padding: 6px 8px;
+  border-radius: 10px;
+}
+.metric-grid-compact .metric-head {
+  font-size: 10px;
+  margin-bottom: 3px;
+}
+.metric-grid-compact .metric-box.span-2 {
+  grid-column: span 2;
+}
+
+.sheet-body > * {
+  flex-shrink: 0;
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 60px;
+}
+.history-item {
+  font-size: 11px;
+  line-height: 1.38;
+  background: #fff;
+  border-left: 3px solid var(--emerald);
+  border-radius: 6px;
+  padding: 6px 8px;
+  color: var(--ink);
+}
+
+.vol-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vol-row {
+  display: grid;
+  grid-template-columns: 38px 86px 1fr 40px;
+  align-items: center;
+  gap: 8px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px 10px;
+}
+.vol-mute {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--emerald-soft);
+  cursor: pointer;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.vol-mute.muted {
+  background: var(--danger-soft);
+  border-color: rgba(198, 40, 40, 0.35);
+}
+.vol-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.vol-slider {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--emerald);
+  cursor: pointer;
+}
+.vol-pct {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--emerald-dark);
+  text-align: right;
+}
+.audio-note {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+  background: #fffdf6;
+  border: 1px dashed #c8b68c;
+  border-radius: 10px;
+  padding: 7px 10px;
+}
+
+@media (max-width: 720px) {
+  .care-sheet {
+    max-height: 55vh;
+  }
+  .vol-row {
+    grid-template-columns: 34px 86px 1fr 38px;
+    gap: 8px;
+    padding: 5px 8px;
+  }
+  .prox-head {
+    flex-wrap: wrap;
+    gap: 2px 8px;
+  }
+  .prox-head strong {
+    white-space: nowrap;
+  }
+}
+

@@ -2,9 +2,13 @@ import * as THREE from 'three';
 import {
   createAnimalModel,
   updateAnimalAnimation,
+  getSpeciesMotion,
   damp,
   dampAngle
 } from './AnimalModels.js';
+import { growthInfo } from '../data/content.js';
+import { audio } from '../game/AudioManager.js';
+import { ZONES, NEW_PENS, inPenRect } from './layout.js';
 import {
   createModularCharacter,
   applyCharacterAppearance,
@@ -13,11 +17,7 @@ import {
 } from './CharacterModel.js';
 import { WorldChunkManager, WORLD_STATIONS } from './WorldChunks.js';
 
-export const ZONES = {
-  ayam: { center: new THREE.Vector3(-6.2, 0, 2.2), rx: 3.1, rz: 2.8 },
-  sapi: { center: new THREE.Vector3(1.5, 0, 3.0), rx: 3.6, rz: 2.6 },
-  kerbau: { center: new THREE.Vector3(8.0, 0, -2.0), rx: 3.2, rz: 2.8 }
-};
+export { ZONES };
 
 export class FarmScene {
   constructor(canvas, badgeLayer, callbacks = {}) {
@@ -96,6 +96,7 @@ export class FarmScene {
     this.animalMeshes = new Map();
     this.animalBadges = new Map();
     this.particles = [];
+    this.tempProps = [];
     this.clouds = [];
     this.streamRipples = [];
     this.grassData = [];
@@ -243,6 +244,9 @@ export class FarmScene {
     this._buildTrough(3.7, 1.3, 1.6, true);
     this._buildTrough(6.3, 0.2, 1.6, false);
 
+    this._buildTrough(-8.2, 5.2, 1.2, true);
+    this._buildNewPens();
+
     // Hay bales
     this._buildHayBale(-4.6, -5.8, 0.25);
     this._buildHayBale(-4.2, -6.9, -0.4);
@@ -267,6 +271,34 @@ export class FarmScene {
       this.cloudGroup.add(cloud);
     }
     this.scene.add(this.cloudGroup);
+  }
+
+  _buildNewPens() {
+    NEW_PENS.forEach((pen) => {
+      const patch = new THREE.Mesh(
+        new THREE.BoxGeometry(pen.w - 0.2, 0.036, pen.d - 0.2),
+        new THREE.MeshStandardMaterial({ color: pen.ground, roughness: 0.95 })
+      );
+      patch.position.set(pen.cx, 0.018, pen.cz);
+      patch.receiveShadow = true;
+      this.scene.add(patch);
+      this._buildFenceBox(pen.cx, pen.cz, pen.w, pen.d, pen.gw, pen.gate);
+      pen.troughs.forEach((t) => this._buildTrough(t.x, t.z, t.len, t.water));
+      if (pen.pond) {
+        const rim = new THREE.Mesh(
+          new THREE.CylinderGeometry(pen.pond.r + 0.3, pen.pond.r + 0.38, 0.12, 18),
+          new THREE.MeshStandardMaterial({ color: 0x856648, roughness: 0.95 })
+        );
+        rim.position.set(pen.pond.x, 0.045, pen.pond.z);
+        rim.receiveShadow = true;
+        const water = new THREE.Mesh(
+          new THREE.CylinderGeometry(pen.pond.r, pen.pond.r, 0.1, 18),
+          new THREE.MeshStandardMaterial({ color: 0x3f8ca8, roughness: 0.18, metalness: 0.12, transparent: true, opacity: 0.88 })
+        );
+        water.position.set(pen.pond.x, 0.09, pen.pond.z);
+        this.scene.add(rim, water);
+      }
+    });
   }
 
   _buildBarn(pos) {
@@ -374,7 +406,12 @@ export class FarmScene {
 
     const hw = w / 2, hd = d / 2;
     const xL = cx - hw, xR = cx + hw, zB = cz - hd, zF = cz + hd;
-    addSegment(xL, zF, xR, zF);
+    if (gateSide === 'front') {
+      addSegment(xL, zF, cx - gateWidth / 2, zF);
+      addSegment(cx + gateWidth / 2, zF, xR, zF);
+    } else {
+      addSegment(xL, zF, xR, zF);
+    }
     if (gateSide === 'back') {
       addSegment(xL, zB, cx - gateWidth / 2, zB);
       addSegment(cx + gateWidth / 2, zB, xR, zB);
@@ -529,6 +566,7 @@ export class FarmScene {
       if (Math.abs(gx - 13.8) < 2.4) continue;
       if (Math.hypot(gx + 0.6, gz + 7.8) < 5.2) continue;
       if (Math.hypot(gx - 8.8, gz + 2.5) < 3.8) continue;
+      if (inPenRect(gx, gz, 0.4)) continue;
       const scale = 0.72 + rand() * 0.68;
       const phase = rand() * Math.PI * 2;
       this.grassData.push({ x: gx, z: gz, scale, phase, bendX: 0, bendZ: 0 });
@@ -577,6 +615,7 @@ export class FarmScene {
     if (this.orbit.overviewMode || this.player.airborne) return false;
     this.player.airborne = true;
     this.player.jumpVel = 6.2;
+    audio.play('jump');
     this.spawnParticles('feed', this.peternak.position.clone().add(new THREE.Vector3(0, 0.15, 0)));
     return true;
   }
@@ -685,13 +724,26 @@ export class FarmScene {
         const zone = ZONES[a.species] || ZONES.sapi;
         const spreadX = a.homeOffset?.x ?? ((idx % 3) - 1) * 1.6;
         const spreadZ = a.homeOffset?.z ?? (Math.floor(idx / 3) - 0.5) * 1.6;
-        mesh.position.set(zone.center.x + spreadX, 0, zone.center.z + spreadZ);
+        mesh.position.set(
+          THREE.MathUtils.clamp(zone.center.x + spreadX, zone.center.x - zone.rx + 0.6, zone.center.x + zone.rx - 0.6),
+          0,
+          THREE.MathUtils.clamp(zone.center.z + spreadZ, zone.center.z - zone.rz + 0.6, zone.center.z + zone.rz - 0.6)
+        );
         mesh.rotation.y = Math.random() * Math.PI * 2;
         mesh.userData.animalId = a.id;
         mesh.userData.animSeed = idx * 1.7;
-        if (a.species === 'ayam') mesh.userData.badgeHeight += (idx % 2) * 0.42;
-        mesh.userData.wanderTarget = mesh.position.clone();
-        mesh.userData.waitTimer = 1.5 + Math.random() * 2.5;
+        if (a.species === 'ayam' || a.species === 'bebek') mesh.userData.baseBadge += (idx % 2) * 0.42;
+        mesh.userData.badgeHeight = mesh.userData.baseBadge;
+        mesh.userData.ai = {
+          state: 'idle',
+          timer: 1 + Math.random() * 2.5,
+          target: mesh.position.clone(),
+          face: null,
+          alertT: 0,
+          soundPos: null,
+          voiceT: 6 + Math.random() * 30
+        };
+        a.activity = 'idle';
         mesh.traverse((child) => { child.userData.animalId = a.id; });
         this.scene.add(mesh);
         this.animalMeshes.set(a.id, mesh);
@@ -717,19 +769,365 @@ export class FarmScene {
     }
   }
 
+  _disposeProp(prop) {
+    if (!prop) return;
+    this.scene.remove(prop);
+    prop.traverse((c) => {
+      if (c.isMesh) {
+        c.geometry?.dispose();
+        c.material?.dispose();
+      }
+    });
+    const idx = this.tempProps.indexOf(prop);
+    if (idx !== -1) this.tempProps.splice(idx, 1);
+  }
+
+  _spawnCareProp(animalMesh, zone, isWater) {
+    const g = new THREE.Group();
+    const bowlMat = new THREE.MeshStandardMaterial({ color: 0x7c532f, roughness: 0.9 });
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.25, 0.16, 12), bowlMat);
+    bowl.position.y = 0.08;
+    const fill = new THREE.Mesh(
+      isWater ? new THREE.CylinderGeometry(0.27, 0.27, 0.06, 12) : new THREE.SphereGeometry(0.25, 10, 8),
+      new THREE.MeshStandardMaterial({ color: isWater ? 0x48cae4 : 0xe9b44c, roughness: isWater ? 0.2 : 0.88 })
+    );
+    fill.position.y = isWater ? 0.14 : 0.18;
+    if (!isWater) fill.scale.set(1.05, 0.52, 1.05);
+    g.add(bowl, fill);
+
+    const dx = this.peternak.position.x - animalMesh.position.x;
+    const dz = this.peternak.position.z - animalMesh.position.z;
+    const d = Math.hypot(dx, dz);
+    const dirX = d > 0.2 && d < 6 ? dx / d : Math.sin(animalMesh.rotation.y);
+    const dirZ = d > 0.2 && d < 6 ? dz / d : Math.cos(animalMesh.rotation.y);
+    const px = animalMesh.position.x + dirX * 1.15;
+    const pz = animalMesh.position.z + dirZ * 1.15;
+    g.position.set(px, 0, pz);
+    this._clampToZone(g.position, zone, 0.55);
+    this.scene.add(g);
+    this.tempProps.push(g);
+    return g;
+  }
+
   triggerCareAction(animalId, particleType = 'heart') {
     const mesh = this.animalMeshes.get(animalId);
     if (!mesh) return;
+    const a = this.animalsStateRef.find((x) => x.id === animalId);
+    const zone = ZONES[a?.species] || ZONES.sapi;
+
+    // Arahkan Peternak ke hewan bila berdiri dekat
+    const distToPlayer = Math.hypot(mesh.position.x - this.peternak.position.x, mesh.position.z - this.peternak.position.z);
+    if (distToPlayer > 0.2 && distToPlayer < 6.0 && !this.orbit.charFocus) {
+      this.peternak.rotation.y = Math.atan2(mesh.position.x - this.peternak.position.x, mesh.position.z - this.peternak.position.z);
+    }
+
     const animMap = {
       heart: 'pet',
       feed: 'feed',
       water: 'feed',
       heal: 'pet',
+      groom: 'pet',
       levelup: 'greeting',
       poison: 'greeting'
     };
     this.playCharacterAction(animMap[particleType] || 'pet', 1.35);
+
+    const u = mesh.userData;
+    if (particleType === 'feed' || particleType === 'water') {
+      if (u.forced?.prop) this._disposeProp(u.forced.prop);
+      const isWater = particleType === 'water';
+      const prop = this._spawnCareProp(mesh, zone, isWater);
+      u.forced = {
+        act: 'walkToProp',
+        nextAct: isWater ? 'drink' : 'eat',
+        target: prop.position.clone(),
+        prop,
+        walkT: 2.2,
+        eatT: 3.2,
+        partT: 0.45
+      };
+    } else if (particleType === 'heart' || particleType === 'groom') {
+      u.react = particleType === 'groom' ? 2.1 : 1.9;
+      if (u.ai) u.ai.face = { x: this.peternak.position.x, z: this.peternak.position.z };
+    } else if (particleType === 'poison') {
+      if (u.forced?.prop) this._disposeProp(u.forced.prop);
+      u.forced = null;
+      u.ai.state = 'idle';
+    }
+    this.emitSound(mesh.position.x, mesh.position.z, 0.7, mesh);
     this.spawnParticles(particleType, mesh.position.clone().add(new THREE.Vector3(0, mesh.userData.badgeHeight * 0.65, 0)));
+  }
+
+  // Suara di dunia: hewan sekitar menoleh/waspada (hewan pemalu menjauh).
+  emitSound(x, z, loud = 1, exceptMesh = null) {
+    this.animalMeshes.forEach((m) => {
+      if (m === exceptMesh) return;
+      const d = Math.hypot(m.position.x - x, m.position.z - z);
+      if (d < 9 * loud && m.userData.ai) {
+        m.userData.ai.alertT = 1.2 + Math.random() * 0.8;
+        m.userData.ai.soundPos = { x, z };
+      }
+    });
+  }
+
+  animalVoice(animalId) {
+    const mesh = this.animalMeshes.get(animalId);
+    const a = this.animalsStateRef.find((x) => x.id === animalId);
+    if (!mesh || !a || a.status === 'dead') return;
+    audio.playAnimalSound(a.species, { x: mesh.position.x, z: mesh.position.z, growthT: a.growthT ?? 1 });
+    mesh.userData.react = Math.max(mesh.userData.react || 0, 0.7);
+    this.emitSound(mesh.position.x, mesh.position.z, 0.6, mesh);
+  }
+
+  _clampToZone(v, zone, margin = 0.45) {
+    v.x = THREE.MathUtils.clamp(v.x, zone.center.x - zone.rx + margin, zone.center.x + zone.rx - margin);
+    v.z = THREE.MathUtils.clamp(v.z, zone.center.z - zone.rz + margin, zone.center.z + zone.rz - margin);
+    return v;
+  }
+
+  // Otak sederhana hewan (FSM): wander, cari makan/minum, istirahat/tidur, mengikuti Peternak,
+  // mendatangi teman, bermain, bereaksi pada suara. Kepribadian menggeser bobot keputusan.
+  _animalAI(a, mesh, u, zone, dt) {
+    const ai = u.ai;
+    const pp = this.peternak.position;
+    const mo = getSpeciesMotion(a.species);
+    const trait = a.trait || 'calm';
+    const dPlayer = Math.hypot(pp.x - mesh.position.x, pp.z - mesh.position.z);
+    const g = a.growthT ?? 1;
+
+    let spd = mo.max * (0.55 + 0.45 * g);
+    if (a.status === 'sick' || a.health < 45) spd *= 0.45;
+    else if (a.energy < 25) spd *= 0.7;
+    if (trait === 'active') spd *= 1.2;
+    else if (trait === 'calm') spd *= 0.8;
+    else if (trait === 'playful') spd *= 1.1;
+
+    const out = { ax: 0, az: 0, face: null };
+
+    // Reaksi paksa dari perawatan: mendekati pakan/minum 3D lalu makan/minum
+    if (u.forced) {
+      const f = u.forced;
+      if (f.act === 'walkToProp') {
+        const dx = f.target.x - mesh.position.x;
+        const dz = f.target.z - mesh.position.z;
+        const d = Math.hypot(dx, dz);
+        f.walkT -= dt;
+        if (d > 0.68 && f.walkT > 0) {
+          out.ax = (dx / d) * Math.max(0.75, spd * 1.15);
+          out.az = (dz / d) * Math.max(0.75, spd * 1.15);
+          a.activity = 'walk';
+        } else {
+          f.act = f.nextAct;
+        }
+        ai.state = 'forced';
+        ai.timer = 0.4;
+        return out;
+      }
+      if (f.eatT > 0) {
+        f.eatT -= dt;
+        f.partT -= dt;
+        a.activity = f.act;
+        if (f.target) out.face = { x: f.target.x, z: f.target.z };
+        if (f.partT <= 0 && f.target) {
+          f.partT = 0.7;
+          this.spawnParticles(f.act === 'drink' ? 'water' : 'feed', f.target.clone().add(new THREE.Vector3(0, 0.25, 0)));
+        }
+        ai.state = 'forced';
+        ai.timer = 0.4;
+        return out;
+      }
+      if (f.prop) this._disposeProp(f.prop);
+      u.forced = null;
+      ai.state = 'idle';
+    }
+    if (ai.state === 'forced') ai.state = 'idle';
+
+    // Suara mengejutkan / menarik perhatian
+    if (ai.alertT > 0) {
+      ai.alertT -= dt;
+      if (ai.soundPos) out.face = ai.soundPos;
+      const shyFlee = trait === 'shy' && (a.bond ?? 0) < 55 && ai.soundPos;
+      if (shyFlee) {
+        const dx = mesh.position.x - ai.soundPos.x;
+        const dz = mesh.position.z - ai.soundPos.z;
+        const dd = Math.max(0.1, Math.hypot(dx, dz));
+        out.ax = (dx / dd) * spd * 1.2;
+        out.az = (dz / dd) * spd * 1.2;
+        a.activity = 'walk';
+      } else {
+        a.activity = 'alert';
+      }
+      if (ai.state === 'sleep') ai.state = 'idle';
+      return out;
+    }
+
+    // Tidur
+    if (ai.state === 'sleep') {
+      a.activity = 'sleep';
+      if (a.energy > 88 || dPlayer < 1.6 || a.hunger < 12) {
+        ai.state = 'idle';
+        ai.timer = 1.0;
+        a.activity = 'idle';
+      }
+      return out;
+    }
+
+    // Hewan pemalu menjaga jarak
+    if (trait === 'shy' && (a.bond ?? 0) < 55 && dPlayer < 3.0 && a.status !== 'poisoned') {
+      const dx = mesh.position.x - pp.x;
+      const dz = mesh.position.z - pp.z;
+      const dd = Math.max(0.1, Math.hypot(dx, dz));
+      out.ax = (dx / dd) * spd * 1.15;
+      out.az = (dz / dd) * spd * 1.15;
+      out.face = { x: pp.x, z: pp.z };
+      a.activity = 'walk';
+      ai.state = 'idle';
+      ai.timer = 0.6;
+      return out;
+    }
+
+    const toTarget = () => {
+      const dx = ai.target.x - mesh.position.x;
+      const dz = ai.target.z - mesh.position.z;
+      return { dx, dz, d: Math.hypot(dx, dz) };
+    };
+    const setTarget = (x, z) => {
+      ai.target.set(x, 0, z);
+      this._clampToZone(ai.target, zone);
+    };
+    const randomPoint = () => {
+      setTarget(
+        zone.center.x + (Math.random() * 2 - 1) * (zone.rx - 0.7),
+        zone.center.z + (Math.random() * 2 - 1) * (zone.rz - 0.7)
+      );
+    };
+
+    ai.timer -= dt;
+
+    switch (ai.state) {
+      case 'eat':
+      case 'drink': {
+        a.activity = ai.state;
+        out.face = ai.face;
+        if (ai.timer <= 0) { ai.state = 'idle'; ai.timer = 1.5 + Math.random() * 2; }
+        return out;
+      }
+      case 'goFeed':
+      case 'goWater':
+      case 'wander':
+      case 'visit':
+      case 'play':
+      case 'follow': {
+        if (ai.state === 'follow') {
+          setTarget(pp.x, pp.z);
+          const dd = toTarget().d;
+          if (dd < 2.1 || dPlayer > 13) {
+            a.activity = 'idle';
+            out.face = { x: pp.x, z: pp.z };
+            if (ai.timer <= 0 || dPlayer > 13) { ai.state = 'idle'; ai.timer = 1.5; }
+            return out;
+          }
+        }
+        const { dx, dz, d } = toTarget();
+        const arrive = ai.state === 'play' ? 0.5 : 0.35;
+        if (d > arrive) {
+          const k = ai.state === 'play' ? 1.15 : ai.state === 'follow' ? 1.1 : 1;
+          out.ax = (dx / d) * spd * k;
+          out.az = (dz / d) * spd * k;
+          a.activity = ai.state === 'play' ? 'play' : 'walk';
+          if (ai.state === 'play' && ai.timer <= 0) { ai.state = 'idle'; ai.timer = 1; }
+          return out;
+        }
+        // tiba
+        if (ai.state === 'goFeed') {
+          ai.state = 'eat';
+          ai.timer = 4 + Math.random() * 3;
+          ai.face = zone.feed.look;
+        } else if (ai.state === 'goWater') {
+          ai.state = 'drink';
+          ai.timer = 3 + Math.random() * 2.5;
+          ai.face = zone.water.look;
+        } else {
+          ai.state = 'idle';
+          ai.timer = (trait === 'active' ? 1 : trait === 'calm' ? 5 : 2.5) + Math.random() * 3;
+        }
+        a.activity = 'idle';
+        return out;
+      }
+      default:
+        break;
+    }
+
+    // idle: tunggu lalu putuskan aktivitas berikutnya
+    a.activity = 'idle';
+    if (trait === 'curious' && dPlayer < 10) out.face = { x: pp.x, z: pp.z };
+    if (ai.timer > 0) return out;
+
+    const r = Math.random();
+    const bondBoost = (a.bond ?? 0) > 60 ? 0.2 : 0;
+    if (a.energy < 28) {
+      ai.state = 'sleep';
+      a.activity = 'sleep';
+      return out;
+    }
+    if (a.hunger < 45 && r < 0.75) {
+      ai.state = 'goFeed';
+      ai.target.copy(zone.feed.stand);
+      return out;
+    }
+    if (a.hydration < 45 && r < 0.75) {
+      ai.state = 'goWater';
+      ai.target.copy(zone.water.stand);
+      return out;
+    }
+    if (trait === 'friendly' && dPlayer < 10 && r < 0.5 + bondBoost) {
+      ai.state = 'follow';
+      ai.timer = 8 + Math.random() * 6;
+      return out;
+    }
+    if (trait === 'curious' && dPlayer < 10 && r < 0.4) {
+      ai.state = 'visit';
+      setTarget(pp.x, pp.z);
+      return out;
+    }
+    if ((trait === 'playful' || trait === 'friendly') && r < 0.32) {
+      // mendekati teman satu kandang
+      const mates = this.animalsStateRef.filter((o) => o.id !== a.id && o.status !== 'dead' && ZONES[o.species] === zone);
+      if (mates.length) {
+        const mate = mates[Math.floor(Math.random() * mates.length)];
+        const mm = this.animalMeshes.get(mate.id);
+        if (mm) {
+          ai.state = trait === 'playful' ? 'play' : 'visit';
+          ai.timer = 3.5;
+          setTarget(mm.position.x + (Math.random() - 0.5) * 0.9, mm.position.z + (Math.random() - 0.5) * 0.9);
+          return out;
+        }
+      }
+    }
+    if (trait === 'playful' && r < 0.5) {
+      ai.state = 'play';
+      ai.timer = 3.0;
+      randomPoint();
+      return out;
+    }
+    if (trait === 'calm' && a.energy < 60 && r < 0.4) {
+      ai.state = 'sleep';
+      a.activity = 'sleep';
+      return out;
+    }
+    if (a.hunger < 75 && r < 0.3) {
+      ai.state = 'goFeed';
+      ai.target.copy(zone.feed.stand);
+      return out;
+    }
+    if (a.hydration < 75 && r < 0.4) {
+      ai.state = 'goWater';
+      ai.target.copy(zone.water.stand);
+      return out;
+    }
+    ai.state = 'wander';
+    randomPoint();
+    return out;
   }
 
   spawnParticles(type, pos) {
@@ -739,6 +1137,7 @@ export class FarmScene {
       water: 0x48cae4,
       poison: 0x52b788,
       heal: 0x38d9a9,
+      groom: 0xcdeaff,
       levelup: 0xffd166
     };
     const color = palette[type] || 0xffd166;
@@ -916,8 +1315,20 @@ export class FarmScene {
       zone: this.lastZoneName,
       quality: this.settings.quality,
       targetFps: this.settings.targetFps,
+      animalCount: this.animalsStateRef.length,
+      species: [...new Set(this.animalsStateRef.map((a) => a.species))],
       chunks: this.chunks.getStats()
     };
+  }
+
+  _getSurfaceAt(x, z) {
+    // Footbridge across stream
+    if (Math.abs(x - 13.8) < 2.2 && Math.abs(z + 0.8) < 1.3) return 'wood';
+    // Dirt walkways & chicken coop patch
+    if (Math.abs(z + 0.8) < 1.3 && x > -11 && x < 12) return 'dirt';
+    if (Math.abs(x + 0.6) < 1.4 && z > -9.6 && z < -0.2) return 'dirt';
+    if (Math.abs(x + 6.2) < 3.6 && Math.abs(z - 2.2) < 3.3) return 'dirt';
+    return 'grass';
   }
 
   start() {
@@ -999,6 +1410,35 @@ export class FarmScene {
       const targetAngle = Math.atan2(this.player.velX, this.player.velZ);
       this.peternak.rotation.y = dampAngle(this.peternak.rotation.y, targetAngle, 10.5, dt);
     }
+
+    // Sync footsteps & landing sound with locomotion + notify nearby animals
+    const ppx = this.peternak.position.x;
+    const ppz = this.peternak.position.z;
+    if (this.player.justLanded) {
+      audio.playFootstep(this._getSurfaceAt(ppx, ppz), true);
+      this.emitSound(ppx, ppz, 0.85);
+    }
+    if (!this.orbit.overviewMode && !this.player.airborne && curSpeed > 0.35) {
+      this.player.stepDist = (this.player.stepDist || 0) + curSpeed * dt;
+      const stepStride = this.player.running && curSpeed > 4.2 ? 1.75 : 1.35;
+      if (this.player.stepDist >= stepStride) {
+        this.player.stepDist -= stepStride;
+        audio.playFootstep(this._getSurfaceAt(ppx, ppz), this.player.running && curSpeed > 4.2);
+        if (this.player.running && curSpeed > 5.0 && Math.random() < 0.35) {
+          this.emitSound(ppx, ppz, 0.65);
+        }
+      }
+    } else if (curSpeed <= 0.35) {
+      this.player.stepDist = 0.7;
+    }
+
+    // Spatial audio listener & stream/pond proximity ambience
+    audio.setListener(ppx, ppz, this.orbit.theta);
+    const streamZ = THREE.MathUtils.clamp(ppz, -14, 14);
+    const dStream = Math.hypot(ppx - 13.8, ppz - streamZ);
+    const dKerbauPond = Math.hypot(ppx - 8.8, ppz + 2.5);
+    const dBebekPond = Math.hypot(ppx - 9.9, ppz + 9.7);
+    audio.setWaterProximity(Math.min(dStream, dKerbauPond, dBebekPond));
 
     if (this.player.actionTimer > 0) {
       this.player.actionTimer -= dt;
@@ -1118,35 +1558,62 @@ export class FarmScene {
       const u = mesh.userData;
       const zone = ZONES[a.species] || ZONES.sapi;
 
+      const gi = growthInfo(a);
+      a.growthT = gi.t;
       let wantAx = 0;
       let wantAz = 0;
-      if (a.status !== 'dead' && a.status !== 'poisoned') {
-        u.waitTimer -= dt;
-        const toGoalX = u.wanderTarget.x - mesh.position.x;
-        const toGoalZ = u.wanderTarget.z - mesh.position.z;
-        const dist = Math.hypot(toGoalX, toGoalZ);
-        if (dist > 0.3) {
-          const maxSpd = a.species === 'ayam' ? 1.05 : 0.68;
-          wantAx = (toGoalX / dist) * maxSpd;
-          wantAz = (toGoalZ / dist) * maxSpd;
-        } else if (u.waitTimer <= 0) {
-          u.waitTimer = 3.0 + Math.random() * 4.5;
-          u.wanderTarget.set(
-            zone.center.x + (Math.random() * 2 - 1) * (zone.rx - 0.85),
-            0,
-            zone.center.z + (Math.random() * 2 - 1) * (zone.rz - 0.85)
-          );
-        }
+      let faceTo = null;
+      if (a.status === 'dead') {
+        a.activity = 'dead';
+      } else if (a.status === 'poisoned') {
+        a.activity = 'idle';
+      } else if (u.ai) {
+        const res = this._animalAI(a, mesh, u, zone, dt);
+        wantAx = res.ax;
+        wantAz = res.az;
+        faceTo = res.face || (u.ai.face && (a.activity === 'eat' || a.activity === 'drink') ? u.ai.face : null);
+      }
+
+      // Pemisahan lembut antar hewan agar tidak bertumpuk
+      if (a.status !== 'dead') {
+        this.animalMeshes.forEach((om, oid) => {
+          if (oid === a.id) return;
+          const ddx = mesh.position.x - om.position.x;
+          const ddz = mesh.position.z - om.position.z;
+          const dd = Math.hypot(ddx, ddz);
+          const minSep = (u.hitRadius + om.userData.hitRadius) * 0.55;
+          if (dd > 0.001 && dd < minSep) {
+            const push = (minSep - dd) * 1.6;
+            wantAx += (ddx / dd) * push;
+            wantAz += (ddz / dd) * push;
+          }
+        });
       }
 
       u.velX = damp(u.velX || 0, wantAx, 5.0, dt);
       u.velZ = damp(u.velZ || 0, wantAz, 5.0, dt);
       mesh.position.x += u.velX * dt;
       mesh.position.z += u.velZ * dt;
+      if (a.status !== 'dead') {
+        mesh.position.x = THREE.MathUtils.clamp(mesh.position.x, zone.center.x - zone.rx - 0.3, zone.center.x + zone.rx + 0.3);
+        mesh.position.z = THREE.MathUtils.clamp(mesh.position.z, zone.center.z - zone.rz - 0.3, zone.center.z + zone.rz + 0.3);
+      }
 
       const aSpd = Math.hypot(u.velX, u.velZ);
-      if (aSpd > 0.08) {
+      if (aSpd > 0.12) {
         mesh.rotation.y = dampAngle(mesh.rotation.y, Math.atan2(u.velX, u.velZ), 5.5, dt);
+      } else if (faceTo) {
+        mesh.rotation.y = dampAngle(mesh.rotation.y, Math.atan2(faceTo.x - mesh.position.x, faceTo.z - mesh.position.z), 4, dt);
+      }
+
+      // Suara otomatis (spasial): hewan sesekali bersuara, lebih sering saat lapar/haus
+      if (u.ai && a.status !== 'dead' && a.activity !== 'sleep') {
+        u.ai.voiceT -= dt;
+        if (u.ai.voiceT <= 0) {
+          const needy = a.hunger < 35 || a.hydration < 35 || a.status === 'sick';
+          u.ai.voiceT = (needy ? 9 : 22) + Math.random() * (needy ? 12 : 30);
+          this.animalVoice(a.id);
+        }
       }
 
       updateAnimalAnimation(mesh, a, dt, this.elapsed);
@@ -1209,7 +1676,7 @@ export class FarmScene {
       badge.className = `animal-badge${isPoisoned ? ' badge-poison' : ''}${isDead ? ' badge-dead' : ''}${this.selectedId === a.id ? ' badge-selected' : ''}`;
       const icon = isDead ? '✝' : isPoisoned ? '☠' : a.harvestReady ? '★' : needsAttention ? '!' : '';
       const hpColor = isDead ? '#6b7280' : isPoisoned ? '#e63946' : a.health > 60 ? '#2b9348' : a.health > 35 ? '#f4a261' : '#e63946';
-      badge.innerHTML = `<span class="badge-name">${icon ? `<em>${icon}</em> ` : ''}${a.name}</span><span class="badge-bar"><i style="width:${Math.max(0, Math.round(a.health))}%;background:${hpColor}"></i></span>`;
+      badge.innerHTML = `<span class="badge-name">${icon ? `<em>${icon}</em> ` : ''}${a.stage && a.stage !== 'adult' ? '🌱 ' : ''}${a.name}</span><span class="badge-bar"><i style="width:${Math.max(0, Math.round(a.health))}%;background:${hpColor}"></i></span>`;
     });
 
     // 5. Proximity detection (animal takes priority when closer than village station)
