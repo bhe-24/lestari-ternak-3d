@@ -15,8 +15,21 @@ import {
   STORY_CHAPTERS,
   STORY_MAP,
   PROBLEM_SCENARIOS,
-  PROBLEM_MAP
+  PROBLEM_MAP,
+  COOKING_RECIPES,
+  MARKET_GROCERIES,
+  PRODUCT_MAP,
+  ITEM_MAP
 } from '../data/content.js';
+import {
+  DESIGN_THEMES,
+  WALL_COLORS,
+  ROOF_COLORS,
+  FLOOR_STYLES,
+  DOOR_COLORS,
+  WINDOW_STYLES,
+  RUG_COLORS
+} from '../scene/BuildingModels.js';
 import { audio } from '../game/AudioManager.js';
 
 function esc(str) {
@@ -40,6 +53,7 @@ export class ModalController {
   }
 
   close() {
+    clearInterval(this._cookRefreshTimer);
     audio.stopSpeaking();
     this.currentModal = null;
     this.mountEl.innerHTML = '';
@@ -933,6 +947,16 @@ export class ModalController {
     const renderSupplies = () => {
       const container = body.querySelector('#shop-content');
       container.innerHTML = `<div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+        ${MARKET_GROCERIES.map((g) => `
+          <div class="item-card">
+            <div class="item-top">
+              <strong>${g.icon} ${esc(g.name)} <span style="font-size:0.72rem;color:#b45309;">(Dapur)</span></strong>
+              <span class="item-stock">Stok: ${this.engine.state.inventory[g.id] || 0}</span>
+            </div>
+            <div class="item-label">${esc(g.desc)}</div>
+            <button type="button" class="btn btn-primary" data-buy-grocery="${g.id}">Beli (${g.cost} Koin)</button>
+          </div>
+        `).join('')}
         ${safeItems.map((it) => `
           <div class="item-card">
             <div class="item-top">
@@ -944,6 +968,14 @@ export class ModalController {
           </div>
         `).join('')}
       </div>`;
+      container.querySelectorAll('[data-buy-grocery]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const res = this.engine.buyGrocery(b.getAttribute('data-buy-grocery'), 1);
+          if (this.callbacks.onToast) this.callbacks.onToast(res.message, res.ok ? 'good' : 'danger');
+          updateHeader();
+          renderSupplies();
+        });
+      });
       container.querySelectorAll('[data-buy]').forEach((b) => {
         b.addEventListener('click', () => {
           const res = this.engine.buyItem(b.getAttribute('data-buy'), 1);
@@ -1076,5 +1108,281 @@ export class ModalController {
       this.close();
     });
     body.querySelector('#btn-reflect-close').addEventListener('click', () => this.close());
+  }
+
+  // ===== FASE 7: DAPUR MEMASAK, PENYIMPANAN RUMAH, KUSTOMISASI TEMA, & TRANSISI TIDUR =====
+
+  openCookingModal() {
+    this.currentModal = 'cooking';
+    const render = () => {
+      if (this.currentModal !== 'cooking') return;
+      const st = this.engine.state;
+      const energy = Math.round(st.playerEnergy ?? 100);
+      const queue = st.cookingQueue || [];
+      const cookedMeals = Object.entries(st.inventory || {})
+        .filter(([id, qty]) => qty > 0 && PRODUCT_MAP[id]?.energyRestore)
+        .map(([id, qty]) => ({ prod: PRODUCT_MAP[id], qty }));
+
+      const body = this._openShell(
+        '🍳 Dapur Peternak',
+        `Energi Peternak: ${energy}% • Pilih resep & masak dari hasil peternakan`,
+        `
+          <div class="energy-strip">
+            <span>⚡ Energi</span>
+            <div class="energy-bar"><div class="energy-fill" style="width:${energy}%"></div></div>
+            <strong>${energy}%</strong>
+          </div>
+
+          ${queue.length > 0 ? `
+            <div class="section-mini-title">🔥 Sedang Dimasak</div>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
+              ${queue.map((j) => {
+                const pct = Math.min(100, Math.round((j.progress / Math.max(1, j.duration)) * 100));
+                return `
+                  <div class="cook-card">
+                    <div class="item-top">
+                      <strong>${j.icon} ${esc(j.name)}</strong>
+                      <span class="item-stock">${j.ready ? 'Matang!' : `${pct}%`}</span>
+                    </div>
+                    <div class="energy-bar" style="margin:4px 0;"><div class="energy-fill ${j.ready ? 'ready' : ''}" style="width:${pct}%"></div></div>
+                    ${j.ready
+                      ? `<button type="button" class="btn btn-primary" data-collect-cook="${j.id}">🍽️ Ambil Masakan</button>`
+                      : `<span style="font-size:0.78rem;color:#64748b;">Aroma harum sedang mengepul...</span>`}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+
+          ${cookedMeals.length > 0 ? `
+            <div class="section-mini-title">🍽️ Makanan Siap Santap</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+              ${cookedMeals.map(({ prod, qty }) => `
+                <button type="button" class="btn btn-soft" data-eat-food="${prod.id}">
+                  ${prod.icon} ${esc(prod.name)} (${qty}) · +${prod.energyRestore}⚡
+                </button>
+              `).join('')}
+            </div>
+          ` : ''}
+
+          <div class="section-mini-title">📖 Buku Resep (7 Menu)</div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${COOKING_RECIPES.map((r) => {
+              const reqs = r.inputs.map((inp) => {
+                const have = inp.anyOf.reduce((sum, id) => sum + (st.inventory[id] || 0), 0);
+                const ok = inp.anyOf.some((id) => (st.inventory[id] || 0) >= inp.qty);
+                return { label: inp.label, have, ok };
+              });
+              const canCook = reqs.every((x) => x.ok);
+              return `
+                <div class="cook-card">
+                  <div class="item-top">
+                    <strong>${r.icon} ${esc(r.name)}</strong>
+                    <span class="item-stock">+${r.energyRestore}⚡ · ${r.duration} dtk</span>
+                  </div>
+                  <div class="item-label">
+                    ${reqs.map((x) => `<span style="color:${x.ok ? '#15803d' : '#b91c1c'};margin-right:8px;">${x.ok ? '✓' : '✗'} ${esc(x.label)} (punya ${x.have})</span>`).join('')}
+                  </div>
+                  <button type="button" class="btn ${canCook ? 'btn-primary' : 'btn-soft'}" data-cook-recipe="${r.id}" ${canCook ? '' : 'disabled'}>
+                    🔥 Masak ${esc(r.name)}
+                  </button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `,
+        'amber'
+      );
+
+      body.querySelectorAll('[data-cook-recipe]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const res = this.engine.startCooking(btn.getAttribute('data-cook-recipe'));
+          if (this.callbacks.onToast) this.callbacks.onToast(res.message, res.ok ? 'good' : 'danger');
+          if (this.callbacks.onSyncScene) this.callbacks.onSyncScene();
+          render();
+        });
+      });
+      body.querySelectorAll('[data-collect-cook]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const res = this.engine.collectCookedMeal(btn.getAttribute('data-collect-cook'));
+          if (this.callbacks.onToast) this.callbacks.onToast(res.message, res.ok ? 'good' : 'danger');
+          if (this.callbacks.onSyncScene) this.callbacks.onSyncScene();
+          render();
+        });
+      });
+      body.querySelectorAll('[data-eat-food]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const res = this.engine.eatFood(btn.getAttribute('data-eat-food'));
+          if (this.callbacks.onToast) this.callbacks.onToast(res.message, res.ok ? 'good' : 'danger');
+          render();
+        });
+      });
+    };
+
+    render();
+    clearInterval(this._cookRefreshTimer);
+    this._cookRefreshTimer = setInterval(() => {
+      if (this.currentModal !== 'cooking') {
+        clearInterval(this._cookRefreshTimer);
+        return;
+      }
+      if ((this.engine.state.cookingQueue || []).length > 0) render();
+    }, 1000);
+  }
+
+  openStorageModal() {
+    this.currentModal = 'storage';
+    const metaOf = (id) => PRODUCT_MAP[id] || ITEM_MAP[id] || { name: id, icon: '📦' };
+    const render = () => {
+      const invEntries = Object.entries(this.engine.state.inventory || {}).filter(([, q]) => q > 0);
+      const storeEntries = Object.entries(this.engine.state.homeStorage || {}).filter(([, q]) => q > 0);
+      const body = this._openShell(
+        '📦 Penyimpanan Rumah',
+        'Simpan atau ambil hasil panen, masakan, dan perlengkapan peternakan',
+        `
+          <div class="section-mini-title">🎒 Di Tas Peternak (Simpan →)</div>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;">
+            ${invEntries.length === 0 ? '<p class="muted-note">Tas sedang kosong.</p>' : invEntries.map(([id, qty]) => {
+              const m = metaOf(id);
+              return `
+                <div class="storage-row">
+                  <span>${m.icon} <strong>${esc(m.name)}</strong> ×${qty}</span>
+                  <button type="button" class="btn btn-soft btn-xs" data-store-put="${id}">Simpan 1</button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+          <div class="section-mini-title">🗄️ Di Lemari Penyimpanan (← Ambil)</div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            ${storeEntries.length === 0 ? '<p class="muted-note">Belum ada barang yang disimpan di rumah.</p>' : storeEntries.map(([id, qty]) => {
+              const m = metaOf(id);
+              return `
+                <div class="storage-row">
+                  <span>${m.icon} <strong>${esc(m.name)}</strong> ×${qty}</span>
+                  <button type="button" class="btn btn-primary btn-xs" data-store-get="${id}">Ambil 1</button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `,
+        'green'
+      );
+      body.querySelectorAll('[data-store-put]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const res = this.engine.depositToStorage(b.getAttribute('data-store-put'), 1);
+          if (this.callbacks.onToast) this.callbacks.onToast(res.message, res.ok ? 'good' : 'danger');
+          render();
+        });
+      });
+      body.querySelectorAll('[data-store-get]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const res = this.engine.withdrawFromStorage(b.getAttribute('data-store-get'), 1);
+          if (this.callbacks.onToast) this.callbacks.onToast(res.message, res.ok ? 'good' : 'danger');
+          render();
+        });
+      });
+    };
+    render();
+  }
+
+  openHomeCustomizeModal(onStyleApplied) {
+    this.currentModal = 'customize';
+    const render = () => {
+      const h = this.engine.state.home || {};
+      const body = this._openShell(
+        '🎨 Tema & Dekorasi Rumah',
+        'Perubahan langsung tampil di eksterior & interior 3D Rumah Utama',
+        `
+          <div class="section-mini-title">✨ Tema Desain Cepat</div>
+          <div class="theme-grid">
+            ${DESIGN_THEMES.map((t) => `
+              <button type="button" class="theme-card ${h.theme === t.id ? 'active' : ''}" data-theme-id="${t.id}">
+                <span class="theme-ico">${t.icon}</span>
+                <strong>${esc(t.name)}</strong>
+                <small>${esc(t.desc)}</small>
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="section-mini-title">🧱 Warna Dinding</div>
+          <div class="swatch-row">
+            ${WALL_COLORS.map((c) => `<button type="button" class="swatch-btn ${h.wallColor === c.id ? 'active' : ''}" style="background:${c.id}" title="${esc(c.label)}" data-style-key="wallColor" data-style-val="${c.id}"></button>`).join('')}
+          </div>
+
+          <div class="section-mini-title">🏠 Warna Atap</div>
+          <div class="swatch-row">
+            ${ROOF_COLORS.map((c) => `<button type="button" class="swatch-btn ${h.roofColor === c.id ? 'active' : ''}" style="background:${c.id}" title="${esc(c.label)}" data-style-key="roofColor" data-style-val="${c.id}"></button>`).join('')}
+          </div>
+
+          <div class="section-mini-title">🪵 Lantai Interior</div>
+          <div class="swatch-row">
+            ${FLOOR_STYLES.map((c) => `<button type="button" class="swatch-chip ${h.floorStyle === c.id ? 'active' : ''}" data-style-key="floorStyle" data-style-val="${c.id}">${esc(c.label)}</button>`).join('')}
+          </div>
+
+          <div class="section-mini-title">🚪 Warna Pintu</div>
+          <div class="swatch-row">
+            ${DOOR_COLORS.map((c) => `<button type="button" class="swatch-btn ${h.doorColor === c.id ? 'active' : ''}" style="background:${c.id}" title="${esc(c.label)}" data-style-key="doorColor" data-style-val="${c.id}"></button>`).join('')}
+          </div>
+
+          <div class="section-mini-title">🪟 Cahaya Jendela</div>
+          <div class="swatch-row">
+            ${WINDOW_STYLES.map((w) => `<button type="button" class="swatch-chip ${h.windowStyle === w.id ? 'active' : ''}" data-style-key="windowStyle" data-style-val="${w.id}">${esc(w.label)}</button>`).join('')}
+          </div>
+
+          <div class="section-mini-title">🧶 Warna Karpet</div>
+          <div class="swatch-row">
+            ${RUG_COLORS.map((c) => `<button type="button" class="swatch-btn ${h.rugColor === c.id ? 'active' : ''}" style="background:${c.id}" title="${esc(c.label)}" data-style-key="rugColor" data-style-val="${c.id}"></button>`).join('')}
+          </div>
+        `,
+        'green'
+      );
+
+      body.querySelectorAll('[data-theme-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const res = this.engine.applyDesignTheme(btn.getAttribute('data-theme-id'));
+          if (this.callbacks.onToast) this.callbacks.onToast(res.message, 'good');
+          if (onStyleApplied) onStyleApplied(this.engine.state.home);
+          if (this.callbacks.onSyncScene) this.callbacks.onSyncScene();
+          render();
+        });
+      });
+
+      body.querySelectorAll('[data-style-key]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-style-key');
+          const val = btn.getAttribute('data-style-val');
+          this.engine.updateHomeStyle({ [key]: val });
+          if (onStyleApplied) onStyleApplied(this.engine.state.home);
+          if (this.callbacks.onSyncScene) this.callbacks.onSyncScene();
+          render();
+        });
+      });
+    };
+    render();
+  }
+
+  playSleepTransition(onComplete) {
+    let overlay = document.getElementById('sleep-overlay');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'sleep-overlay';
+      overlay.innerHTML = `<div class="sleep-card"><div class="sleep-ico">🌙</div><div class="sleep-text">Beristirahat hingga pagi...</div></div>`;
+      document.body.appendChild(overlay);
+    }
+    const ico = overlay.querySelector('.sleep-ico');
+    const txt = overlay.querySelector('.sleep-text');
+    ico.textContent = '🌙';
+    txt.textContent = 'Beristirahat hingga pagi...';
+    overlay.classList.add('active');
+
+    setTimeout(() => {
+      if (onComplete) onComplete();
+      ico.textContent = '🌅';
+      txt.textContent = `Selamat pagi, Hari ke-${this.engine.state.day}!`;
+      audio.play('morning_rooster');
+      setTimeout(() => {
+        overlay.classList.remove('active');
+      }, 650);
+    }, 620);
   }
 }

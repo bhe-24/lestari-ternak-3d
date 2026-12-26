@@ -23,6 +23,12 @@ import {
   getRelationshipTier
 } from './data/content.js';
 import { FARM_PLOTS } from './scene/layout.js';
+import {
+  BUILDING_CATALOG,
+  BUILDING_MAP,
+  FURNITURE_CATALOG,
+  FURNITURE_MAP
+} from './scene/BuildingModels.js';
 import { ModalController } from './ui/MiniGames.js';
 
 function esc(str) {
@@ -32,6 +38,15 @@ function esc(str) {
     .replace(/>/g, '&gt;');
 }
 
+// Buka AudioContext hanya setelah interaksi pengguna nyata (0 autoplay warning)
+const unlockAudioOnce = () => {
+  audio.unlock();
+  window.removeEventListener('pointerdown', unlockAudioOnce, true);
+  window.removeEventListener('keydown', unlockAudioOnce, true);
+};
+window.addEventListener('pointerdown', unlockAudioOnce, true);
+window.addEventListener('keydown', unlockAudioOnce, true);
+
 const canvas = document.getElementById('farm-canvas');
 const badgeLayer = document.getElementById('badge-layer');
 const uiRoot = document.getElementById('ui-root');
@@ -39,6 +54,9 @@ const uiRoot = document.getElementById('ui-root');
 uiRoot.innerHTML = `
   <div id="title-layer"></div>
   <div id="hud-layer" style="display:none;"></div>
+  <div id="water-hud" class="water-hud" style="display:none;"></div>
+  <div id="indoor-pill" class="indoor-pill" style="display:none;"></div>
+  <div id="build-layer" style="display:none;"></div>
   <div id="controls-layer" style="display:none;"></div>
   <div id="proximity-layer"></div>
   <div id="sheet-layer"></div>
@@ -48,6 +66,9 @@ uiRoot.innerHTML = `
 
 const titleLayer = document.getElementById('title-layer');
 const hudLayer = document.getElementById('hud-layer');
+const waterHud = document.getElementById('water-hud');
+const indoorPill = document.getElementById('indoor-pill');
+const buildLayer = document.getElementById('build-layer');
 const controlsLayer = document.getElementById('controls-layer');
 const proximityLayer = document.getElementById('proximity-layer');
 const sheetLayer = document.getElementById('sheet-layer');
@@ -65,6 +86,9 @@ let activeBagTab = null;
 let selectedMapRegionId = 'green_valley';
 let lastNpcPhase = '';
 let isCrouching = false;
+let buildCategory = 'all';
+let isIndoorsUi = false;
+let currentRoomUi = null;
 let lastHudSig = '';
 let lastSheetSig = '';
 let controlsBound = false;
@@ -228,11 +252,243 @@ const engine = new GameEngine({
   onLetterReady: (letter) => {
     showToast(`✉️ Tugas "${letter.title}" selesai! Klaim di Jurnal (📖)`, 'good');
     updateJournalDot();
+  },
+  onCookReady: (job) => {
+    showToast(`🍳 ${job.name} matang! Ambil di Dapur Peternak.`, 'good');
+    farmScene?.setCookingActive((engine.state.cookingQueue || []).some((j) => !j.ready));
+  },
+  onSleepMorning: (day) => {
+    showToast(`🌅 Selamat pagi Hari ke-${day}! Energi pulih 100%.`, 'good');
+    farmScene?.syncEnvironment({
+      dayProgress: engine.state.dayProgress,
+      weather: engine.state.world.weather,
+      season: engine.getSeasonInfo().key
+    });
   }
 });
 
 currentRegionId = engine.state.world?.currentRegion || 'green_valley';
 selectedMapRegionId = currentRegionId;
+
+function renderIndoorPill() {
+  if (!isIndoorsUi || !engine.state.started || farmScene?.build?.active) {
+    indoorPill.style.display = 'none';
+    return;
+  }
+  const r = currentRoomUi || { icon: '🛋️', name: 'Ruang Tamu' };
+  indoorPill.style.display = 'flex';
+  indoorPill.innerHTML = `
+    <span class="indoor-room-label">${r.icon} ${esc(r.name)}</span>
+    <div class="indoor-pill-actions">
+      <button type="button" class="btn btn-soft btn-xs" id="btn-indoor-build" title="Tata Interior">🏗️</button>
+      <button type="button" class="btn btn-soft btn-xs" id="btn-indoor-custom" title="Tema & Hias">🎨</button>
+      <button type="button" class="btn btn-amber btn-xs" id="btn-indoor-exit" title="Keluar ke Kebun">🚪 Keluar</button>
+    </div>
+  `;
+  indoorPill.querySelector('#btn-indoor-build').addEventListener('click', () => openBuildMode('indoor'));
+  indoorPill.querySelector('#btn-indoor-custom').addEventListener('click', () => {
+    modals.openHomeCustomizeModal((h) => farmScene.syncHome(h));
+  });
+  indoorPill.querySelector('#btn-indoor-exit').addEventListener('click', () => farmScene.exitHome());
+}
+
+function handleFurnitureInteract(furn) {
+  if (!furn) return;
+  const def = furn.def || FURNITURE_MAP[furn.typeId];
+  if (!def) return;
+  if (def.interact === 'sit') {
+    farmScene.sitOnFurniture(furn);
+    showToast(`Duduk santai di ${def.name}. Gerakkan joystick untuk berdiri.`, 'good');
+  } else if (def.interact === 'sleep') {
+    farmScene.lieInBed(furn);
+    modals.playSleepTransition(() => {
+      engine.sleepInBed();
+      farmScene.standUp();
+      renderHUD(true);
+    });
+  } else if (def.interact === 'cook') {
+    modals.openCookingModal();
+  } else if (def.interact === 'wardrobe') {
+    openCharacterCustomizer();
+  } else if (def.interact === 'storage') {
+    modals.openStorageModal();
+  } else if (def.interact === 'bath') {
+    const res = engine.freshenUpInBath();
+    showToast(res.message, 'good');
+    renderHUD(true);
+  }
+}
+
+function openBuildMode(scope = null) {
+  modals.close();
+  selectedAnimalId = null;
+  sheetLayer.innerHTML = '';
+  proximityLayer.innerHTML = '';
+  hudLayer.style.display = 'none';
+  controlsLayer.style.display = 'none';
+  indoorPill.style.display = 'none';
+  farmScene.enterBuildMode(scope);
+  buildCategory = 'all';
+  renderBuildLayer();
+}
+
+function closeBuildMode() {
+  farmScene.exitBuildMode();
+  buildLayer.style.display = 'none';
+  buildLayer.innerHTML = '';
+  if (engine.state.started) {
+    hudLayer.style.display = 'block';
+    controlsLayer.style.display = 'block';
+    renderIndoorPill();
+    renderProximityBar(true);
+  }
+}
+
+function renderBuildLayer() {
+  const bState = farmScene.getBuildPlacementState();
+  if (!bState.active) {
+    buildLayer.style.display = 'none';
+    buildLayer.innerHTML = '';
+    return;
+  }
+  const isIndoor = bState.scope === 'indoor';
+  const catalog = isIndoor
+    ? FURNITURE_CATALOG
+    : (buildCategory === 'all' ? BUILDING_CATALOG : BUILDING_CATALOG.filter((b) => b.category === buildCategory));
+  const def = isIndoor ? FURNITURE_MAP[bState.typeId] : BUILDING_MAP[bState.typeId];
+  const isMoving = bState.mode === 'move' && bState.selectedUid;
+  const statusText = bState.valid
+    ? (isMoving ? `✅ Siap pindah ${def?.name || ''}` : `✅ Siap pasang ${def?.name || ''} (${def?.cost || 0} koin)`)
+    : '⛔ Area terhalang / terlalu dekat air';
+
+  buildLayer.style.display = 'block';
+  buildLayer.innerHTML = `
+    <div class="build-top-bar">
+      <span class="build-badge">${isIndoor ? '🛋️ Tata Interior' : '🏗️ Mode Bangun'}</span>
+      <span class="build-coins">🪙 ${engine.state.coins}</span>
+      <div class="build-top-btns">
+        <button type="button" class="btn btn-soft btn-xs" id="btn-build-cam-l" title="Putar Kamera Kiri">⟲</button>
+        <button type="button" class="btn btn-soft btn-xs" id="btn-build-cam-r" title="Putar Kamera Kanan">⟳</button>
+        <button type="button" class="btn btn-soft btn-xs" id="btn-build-undo" title="Undo">↩️</button>
+        <button type="button" class="btn btn-soft btn-xs" id="btn-build-redo" title="Redo">↪️</button>
+        <button type="button" class="btn btn-primary btn-xs" id="btn-build-done">✅ Selesai</button>
+      </div>
+    </div>
+
+    <div class="build-bottom-panel">
+      <div class="build-status ${bState.valid ? 'ok' : 'bad'}">${esc(statusText)}</div>
+      ${!isIndoor ? `
+        <div class="build-cats">
+          ${[['all', 'Semua'], ['rumah', 'Rumah'], ['kandang', 'Kandang'], ['fasilitas', 'Fasilitas'], ['taman', 'Taman']].map(([id, lbl]) => `
+            <button type="button" class="choice-pill ${buildCategory === id ? 'active' : ''}" data-bcat="${id}">${lbl}</button>
+          `).join('')}
+        </div>
+      ` : ''}
+      <div class="build-strip">
+        ${catalog.map((item) => `
+          <button type="button" class="build-item-btn ${!isMoving && bState.typeId === item.id ? 'active' : ''}" data-build-type="${item.id}">
+            <span class="bi-ico">${item.icon}</span>
+            <span class="bi-name">${esc(item.name)}</span>
+            <span class="bi-cost">🪙${item.cost}</span>
+          </button>
+        `).join('')}
+      </div>
+      <div class="build-actions-row">
+        <div class="build-dpad">
+          <button type="button" class="btn btn-soft btn-xs" data-nudge="-0.8,0" aria-label="Geser Kiri">⬅️</button>
+          <button type="button" class="btn btn-soft btn-xs" data-nudge="0,-0.8" aria-label="Geser Atas">⬆️</button>
+          <button type="button" class="btn btn-soft btn-xs" data-nudge="0,0.8" aria-label="Geser Bawah">⬇️</button>
+          <button type="button" class="btn btn-soft btn-xs" data-nudge="0.8,0" aria-label="Geser Kanan">➡️</button>
+        </div>
+        <div class="build-btns-right">
+          <button type="button" class="btn btn-soft btn-xs" id="btn-build-rotate">🔄 Putar</button>
+          <button type="button" class="btn btn-primary btn-xs" id="btn-build-confirm" ${bState.valid ? '' : 'disabled'}>${isMoving ? '💾 Simpan' : '✅ Pasang'}</button>
+          ${isMoving ? `<button type="button" class="btn btn-danger btn-xs" id="btn-build-remove">🗑️ Hapus</button>` : ''}
+        </div>
+      </div>
+    </div>
+  `;
+
+  buildLayer.querySelector('#btn-build-cam-l').addEventListener('click', () => farmScene.rotateCameraBy(0.45));
+  buildLayer.querySelector('#btn-build-cam-r').addEventListener('click', () => farmScene.rotateCameraBy(-0.45));
+  buildLayer.querySelector('#btn-build-done').addEventListener('click', closeBuildMode);
+  buildLayer.querySelector('#btn-build-undo').addEventListener('click', () => {
+    const res = isIndoor ? engine.undoHomeBuild() : engine.undoFarmBuild();
+    showToast(res.message, res.ok ? 'good' : '');
+    if (res.ok) {
+      if (isIndoor) farmScene.syncHome(engine.state.home);
+      else farmScene.syncPlacedBuildings(engine.state.farmLayout.buildings, engine.state.home);
+    }
+    renderBuildLayer();
+  });
+  buildLayer.querySelector('#btn-build-redo').addEventListener('click', () => {
+    const res = isIndoor ? engine.redoHomeBuild() : engine.redoFarmBuild();
+    showToast(res.message, res.ok ? 'good' : '');
+    if (res.ok) {
+      if (isIndoor) farmScene.syncHome(engine.state.home);
+      else farmScene.syncPlacedBuildings(engine.state.farmLayout.buildings, engine.state.home);
+    }
+    renderBuildLayer();
+  });
+  buildLayer.querySelectorAll('[data-bcat]').forEach((b) => {
+    b.addEventListener('click', () => {
+      buildCategory = b.getAttribute('data-bcat');
+      renderBuildLayer();
+    });
+  });
+  buildLayer.querySelectorAll('[data-build-type]').forEach((b) => {
+    b.addEventListener('click', () => {
+      farmScene.setBuildPreview(b.getAttribute('data-build-type'));
+      renderBuildLayer();
+    });
+  });
+  buildLayer.querySelectorAll('[data-nudge]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const [dx, dz] = b.getAttribute('data-nudge').split(',').map(Number);
+      const scale = isIndoor ? 0.55 : 1.0;
+      farmScene.nudgeBuildObject(dx * scale, dz * scale);
+    });
+  });
+  buildLayer.querySelector('#btn-build-rotate').addEventListener('click', () => {
+    farmScene.rotateBuildObject(Math.PI / 4);
+  });
+  buildLayer.querySelector('#btn-build-confirm').addEventListener('click', () => {
+    const cur = farmScene.getBuildPlacementState();
+    if (!cur.valid) return;
+    let res;
+    if (isIndoor) {
+      res = cur.mode === 'move' && cur.selectedUid
+        ? engine.moveFurniture(cur.selectedUid, cur.x, cur.z, cur.rot)
+        : engine.placeFurniture(cur.typeId, cur.x, cur.z, cur.rot);
+      if (res.ok) farmScene.syncHome(engine.state.home);
+    } else {
+      res = cur.mode === 'move' && cur.selectedUid
+        ? engine.moveBuilding(cur.selectedUid, cur.x, cur.z, cur.rot)
+        : engine.placeBuilding(cur.typeId, cur.x, cur.z, cur.rot);
+      if (res.ok) farmScene.syncPlacedBuildings(engine.state.farmLayout.buildings, engine.state.home);
+    }
+    showToast(res.message, res.ok ? 'good' : 'danger');
+    if (res.ok) {
+      if (cur.mode === 'move') farmScene.setBuildPreview(cur.typeId);
+      else farmScene.nudgeBuildObject(isIndoor ? 0.9 : 2.6, 0);
+    }
+    renderHUD(true);
+    renderBuildLayer();
+  });
+  buildLayer.querySelector('#btn-build-remove')?.addEventListener('click', () => {
+    const cur = farmScene.getBuildPlacementState();
+    if (!cur.selectedUid) return;
+    const res = isIndoor ? engine.removeFurniture(cur.selectedUid) : engine.removeBuilding(cur.selectedUid);
+    showToast(res.message, res.ok ? 'good' : 'danger');
+    if (res.ok) {
+      if (isIndoor) farmScene.syncHome(engine.state.home);
+      else farmScene.syncPlacedBuildings(engine.state.farmLayout.buildings, engine.state.home);
+      farmScene.setBuildPreview(isIndoor ? 'kursi_kayu' : 'kandang_ayam');
+    }
+    renderHUD(true);
+    renderBuildLayer();
+  });
+}
 
 farmScene = new FarmScene(canvas, badgeLayer, {
   onSelectAnimal: (animalId) => {
@@ -255,6 +511,50 @@ farmScene = new FarmScene(canvas, badgeLayer, {
     audio.unlock();
     if (!engine.state.started) return;
     modals.openStoryReader(storyId, false);
+  },
+  onSelectBuilding: (b) => {
+    if (!b || !engine.state.started) return;
+    if (b.typeId === 'dapur_luar') modals.openCookingModal();
+    else if (['penyimpanan', 'gudang', 'lumbung'].includes(b.typeId)) modals.openStorageModal();
+  },
+  onSelectFurniture: (furn) => {
+    if (!furn || !engine.state.started) return;
+    handleFurnitureInteract(furn);
+  },
+  onInteractIndoor: (evt) => {
+    if (evt?.type === 'exit_door') farmScene.exitHome();
+  },
+  onIndoorChange: (isIndoor, room) => {
+    isIndoorsUi = !!isIndoor;
+    currentRoomUi = room;
+    renderIndoorPill();
+    renderHUD(true);
+  },
+  onRoomChange: (room) => {
+    currentRoomUi = room;
+    renderIndoorPill();
+  },
+  onBuildSelectionChange: () => {
+    if (farmScene.build.active) renderBuildLayer();
+  },
+  onWaterStateChange: (ws) => {
+    if (ws.inWater && (ws.depth > 0.45 || ws.breath < 99)) {
+      const bodyLabel = ws.body === 'lake' ? 'Danau Biru' : ws.body === 'ocean' ? 'Laut Pelabuhan' : 'Sungai Lembah';
+      const pct = Math.max(0, Math.min(100, Math.round(ws.breath)));
+      const low = pct < 35;
+      waterHud.style.display = 'flex';
+      waterHud.innerHTML = `
+        <span>${low ? '⚠️' : '🏊'} ${low ? 'Napas menipis!' : `Berenang di ${bodyLabel}`}</span>
+        <div class="breath-bar"><div class="breath-fill ${low ? 'low' : ''}" style="width:${pct}%"></div></div>
+        <strong>${pct}%</strong>
+      `;
+    } else {
+      waterHud.style.display = 'none';
+    }
+  },
+  onWaterRescue: (body) => {
+    const label = body === 'lake' ? 'Danau Biru' : body === 'ocean' ? 'Laut Pelabuhan' : 'Sungai Lembah';
+    showToast(`🛟 Terbawa arus di ${label}! Peternak berhasil diselamatkan ke tepi.`, 'danger');
   },
   onHillClimbed: () => {
     if (engine.recordHillClimb()) {
@@ -293,6 +593,12 @@ farmScene = new FarmScene(canvas, badgeLayer, {
 // Expose lightweight debug getter for QA/inspection
 window.__lestariStats = () => ({
   ...farmScene.getDebugStats(),
+  schemaVersion: engine.state.schemaVersion,
+  day: engine.state.day,
+  coins: engine.state.coins,
+  playerEnergy: Math.round(engine.state.playerEnergy ?? 100),
+  homeTheme: engine.state.home?.theme || 'country_house',
+  homeFurnitureCount: (engine.state.home?.furniture || []).length,
   literacy: {
     vocab: (engine.state.literacy?.kosakataDikuasai || []).length,
     stories: (engine.state.literacy?.ceritaTerbuka || []).length,
@@ -331,6 +637,9 @@ modals = new ModalController(modalLayer, engine, {
     farmScene.syncPlots(engine.state.plots);
     farmScene.syncUpgrades(engine.state.upgrades);
     farmScene.syncStories(engine.state.literacy?.ceritaTerbuka || []);
+    farmScene.syncPlacedBuildings(engine.state.farmLayout?.buildings || [], engine.state.home || {});
+    farmScene.syncHome(engine.state.home || {});
+    farmScene.setCookingActive((engine.state.cookingQueue || []).some((j) => !j.ready));
     farmScene.setUnlockedRegions(engine.state.world.unlockedRegions);
     updateBagDot();
     updateSocialDot();
@@ -384,6 +693,11 @@ function openBagModal(initialTab = 'inv') {
       .map((it) => `<span class="stock-pill">${it.icon} ${esc(it.name)}: ${engine.state.inventory[it.id]}</span>`);
 
     c.innerHTML = `
+      <div class="bag-quick-strip">
+        <button type="button" class="btn btn-primary btn-xs" id="bag-quick-build">🏗️ ${isIndoorsUi ? 'Tata Interior' : 'Bangun Bebas'}</button>
+        <button type="button" class="btn btn-soft btn-xs" id="bag-quick-custom">🎨 Hias Rumah</button>
+        <button type="button" class="btn btn-amber btn-xs" id="bag-quick-home">${isIndoorsUi ? '🚪 Keluar' : '🏠 Masuk Rumah'}</button>
+      </div>
       <div class="care-tip">${bonusNote}</div>
       <strong style="font-size:13px;color:var(--emerald-dark);">Hasil Ternak, Panen & Olahan</strong>
       ${ownedProducts.length === 0 ? `<div class="item-label">Belum ada hasil panen atau olahan di tas. Panen dari ternak dewasa atau 6 petak lahan pertanian!</div>` : ''}
@@ -397,6 +711,7 @@ function openBagModal(initialTab = 'inv') {
               <span class="item-stock">x${qty} • ${unit} koin</span>
             </div>
             <div class="inv-actions">
+              ${p.energyRestore ? `<button type="button" class="btn btn-soft" data-eat-bag="${p.id}">🍽️ Makan (+${p.energyRestore}⚡)</button>` : ''}
               <button type="button" class="btn btn-primary" data-sell-one="${p.id}">Jual 1 (+${unit})</button>
               ${qty > 1 ? `<button type="button" class="btn btn-amber" data-sell-all="${p.id}">Jual Semua (+${unit * qty})</button>` : ''}
             </div>
@@ -406,6 +721,25 @@ function openBagModal(initialTab = 'inv') {
       ${seedPills.length > 0 ? `<strong style="font-size:12px;color:var(--emerald-dark);margin-top:4px;">Benih Tanaman</strong><div class="chip-wrap">${seedPills.join('')}</div>` : ''}
       ${supplyPills.length > 0 ? `<strong style="font-size:12px;color:var(--emerald-dark);margin-top:4px;">Pakan & Obat Tersimpan</strong><div class="chip-wrap">${supplyPills.join('')}</div>` : ''}
     `;
+
+    c.querySelector('#bag-quick-build')?.addEventListener('click', () => {
+      openBuildMode(isIndoorsUi ? 'indoor' : 'outdoor');
+    });
+    c.querySelector('#bag-quick-custom')?.addEventListener('click', () => {
+      modals.openHomeCustomizeModal((h) => farmScene.syncHome(h));
+    });
+    c.querySelector('#bag-quick-home')?.addEventListener('click', () => {
+      modals.close();
+      if (isIndoorsUi) farmScene.exitHome();
+      else farmScene.enterHome(engine.state.home);
+    });
+    c.querySelectorAll('[data-eat-bag]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const res = engine.eatFood(b.getAttribute('data-eat-bag'));
+        showToast(res.message, res.ok ? 'good' : 'danger');
+        renderInv();
+      });
+    });
 
     c.querySelectorAll('[data-sell-one]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -910,6 +1244,11 @@ function openNpcDialogModal(npcId, initialTab = 'talk', lastReply = null) {
       <div id="nd-content" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;"></div>
     `
   );
+  // Putar sapaan suara alami & sinkronkan lip-sync 3D NPC
+  {
+    const ms = audio.playNpcVoice(npcId, 'greeting');
+    farmScene.triggerNpcSpeech(npcId, ms / 1000);
+  }
 
   const refreshHeader = () => {
     const st = engine.getNpcState(npcId);
@@ -963,6 +1302,9 @@ function openNpcDialogModal(npcId, initialTab = 'talk', lastReply = null) {
         audio.stopSpeaking();
         const res = engine.talkToNpc(npcId, Number(b.getAttribute('data-reply-idx')));
         if (res.ok) {
+          const emo = res.contextual && res.isBest ? 'happy' : 'talk';
+          const ms = audio.playNpcVoice(npcId, emo);
+          farmScene.triggerNpcSpeech(npcId, ms / 1000);
           const msg = res.contextual && res.isBest
             ? `✨ Jawaban tepat! +${res.affinityDelta} Keakraban & kosakata "${res.vocab?.word || ''}" tersimpan.`
             : `+${res.affinityDelta} Keakraban dengan ${npc.name}!`;
@@ -1003,6 +1345,10 @@ function openNpcDialogModal(npcId, initialTab = 'talk', lastReply = null) {
     c.querySelectorAll('[data-gift-id]').forEach((b) => {
       b.addEventListener('click', () => {
         const res = engine.giftNpc(npcId, b.getAttribute('data-gift-id'));
+        if (res.ok) {
+          const ms = audio.playNpcVoice(npcId, 'happy');
+          farmScene.triggerNpcSpeech(npcId, ms / 1000);
+        }
         showToast(res.message, res.ok ? 'good' : 'danger');
         refreshHeader();
         renderGift();
@@ -1450,9 +1796,95 @@ function weightLabel(w) {
 }
 
 function renderProximityBar(force = false) {
-  if (!engine.state.started || !currentNearby || selectedAnimalId) {
+  if (!engine.state.started || !currentNearby || selectedAnimalId || farmScene?.build?.active) {
     lastProxSig = '';
     proximityLayer.innerHTML = '';
+    return;
+  }
+
+  if (currentNearby.type === 'exit_door') {
+    const sig = 'exit_door';
+    if (!force && sig === lastProxSig && proximityLayer.querySelector('#prox-card')) return;
+    lastProxSig = sig;
+    proximityLayer.innerHTML = `
+      <div class="proximity-bar" id="prox-card">
+        <div class="prox-head">
+          <strong>🚪 Pintu Depan Rumah</strong>
+          <span>Kembali ke halaman peternakan</span>
+        </div>
+        <div class="prox-actions">
+          <button type="button" class="btn btn-amber" id="prox-exit-home">🚪 Keluar ke Kebun</button>
+        </div>
+      </div>
+    `;
+    proximityLayer.querySelector('#prox-exit-home').addEventListener('click', () => farmScene.exitHome());
+    return;
+  }
+
+  if (currentNearby.type === 'furniture') {
+    const furn = currentNearby.data;
+    const def = furn?.def || FURNITURE_MAP[furn?.typeId];
+    if (!def) return;
+    const sig = `furn::${furn.uid}`;
+    if (!force && sig === lastProxSig && proximityLayer.querySelector('#prox-card')) return;
+    lastProxSig = sig;
+    const btnMap = {
+      sit: '🛋️ Duduk',
+      sleep: '🛏️ Tidur ke Pagi',
+      cook: '🍳 Memasak',
+      wardrobe: '👗 Ganti Pakaian',
+      storage: '📦 Penyimpanan',
+      bath: '🛁 Segarkan Diri'
+    };
+    const lbl = btnMap[def.interact] || '✨ Gunakan';
+    proximityLayer.innerHTML = `
+      <div class="proximity-bar" id="prox-card">
+        <div class="prox-head">
+          <strong>${def.icon} ${esc(def.name)}</strong>
+          <span>${esc(def.desc || '')}</span>
+        </div>
+        <div class="prox-actions">
+          <button type="button" class="btn btn-primary" id="prox-furn-act">${lbl}</button>
+        </div>
+      </div>
+    `;
+    proximityLayer.querySelector('#prox-furn-act').addEventListener('click', () => handleFurnitureInteract(furn));
+    return;
+  }
+
+  if (currentNearby.type === 'building') {
+    const b = currentNearby.data;
+    const def = b?.def || BUILDING_MAP[b?.typeId];
+    if (!def) return;
+    const sig = `bld::${b.uid}::${b.typeId}`;
+    if (!force && sig === lastProxSig && proximityLayer.querySelector('#prox-card')) return;
+    lastProxSig = sig;
+    let acts = '';
+    if (b.typeId === 'rumah_utama') {
+      acts = `
+        <button type="button" class="btn btn-primary" id="prox-bld-enter">🚪 Masuk Rumah</button>
+        <button type="button" class="btn btn-soft" id="prox-bld-custom">🎨 Hias</button>
+        <button type="button" class="btn btn-amber" id="prox-bld-build">🏗️ Bangun</button>
+      `;
+    } else if (def.cookable) {
+      acts = `<button type="button" class="btn btn-primary" id="prox-bld-cook">🍳 Memasak</button>`;
+    } else if (def.storage) {
+      acts = `<button type="button" class="btn btn-primary" id="prox-bld-store">📦 Penyimpanan</button>`;
+    }
+    proximityLayer.innerHTML = `
+      <div class="proximity-bar" id="prox-card">
+        <div class="prox-head">
+          <strong>${def.icon} ${esc(def.name)}</strong>
+          <span>${esc(def.desc || '')}</span>
+        </div>
+        <div class="prox-actions">${acts}</div>
+      </div>
+    `;
+    proximityLayer.querySelector('#prox-bld-enter')?.addEventListener('click', () => farmScene.enterHome(engine.state.home));
+    proximityLayer.querySelector('#prox-bld-custom')?.addEventListener('click', () => modals.openHomeCustomizeModal((h) => farmScene.syncHome(h)));
+    proximityLayer.querySelector('#prox-bld-build')?.addEventListener('click', () => openBuildMode('outdoor'));
+    proximityLayer.querySelector('#prox-bld-cook')?.addEventListener('click', () => modals.openCookingModal());
+    proximityLayer.querySelector('#prox-bld-store')?.addEventListener('click', () => modals.openStorageModal());
     return;
   }
 
@@ -2118,7 +2550,10 @@ farmScene.syncAnimals(engine.state.animals);
 farmScene.syncPlots(engine.state.plots);
 farmScene.syncUpgrades(engine.state.upgrades);
 farmScene.syncStories(engine.state.literacy?.ceritaTerbuka || []);
+farmScene.syncPlacedBuildings(engine.state.farmLayout?.buildings || [], engine.state.home || {});
+farmScene.syncHome(engine.state.home || {});
 farmScene.setCraftingActive((engine.state.craftingQueue || []).some((j) => !j.ready));
+farmScene.setCookingActive((engine.state.cookingQueue || []).some((j) => !j.ready));
 farmScene.applyQualitySettings(engine.state.settings);
 farmScene.syncEnvironment({
   dayProgress: engine.state.dayProgress,

@@ -959,10 +959,111 @@ export const FARM_PRODUCTS = [
   { id: 'kue_desa', name: 'Kue Bolu Desa', icon: '🍰', sellPrice: 76, category: 'olahan' },
   { id: 'tepung_gandum', name: 'Tepung Gandum', icon: '🥖', sellPrice: 62, category: 'olahan' },
   { id: 'selai_buah', name: 'Selai Buah', icon: '🫙', sellPrice: 68, category: 'olahan' },
-  { id: 'benang_wol', name: 'Benang Wol', icon: '🧵', sellPrice: 70, category: 'olahan' }
+  { id: 'benang_wol', name: 'Benang Wol', icon: '🧵', sellPrice: 70, category: 'olahan' },
+  // Bahan pasar & hasil masakan dapur (Fase 7)
+  { id: 'daging_segar_pasar', name: 'Daging Segar Pasar', icon: '🥩', sellPrice: 28, category: 'bahan' },
+  { id: 'telur_goreng', name: 'Telur Goreng Hangat', icon: '🍳', sellPrice: 44, category: 'masakan', energyRestore: 28 },
+  { id: 'roti_desa', name: 'Roti Desa Panggang', icon: '🍞', sellPrice: 54, category: 'masakan', energyRestore: 36 },
+  { id: 'sup_sayuran', name: 'Sup Sayuran Segar', icon: '🍲', sellPrice: 58, category: 'masakan', energyRestore: 42 },
+  { id: 'susu_hangat', name: 'Susu Hangat Madu', icon: '🥛', sellPrice: 50, category: 'masakan', energyRestore: 34 },
+  { id: 'kue_spesial', name: 'Kue Spesial Lembah', icon: '🎂', sellPrice: 92, category: 'masakan', energyRestore: 52 },
+  { id: 'salad_segar', name: 'Salad Kebun Segar', icon: '🥗', sellPrice: 48, category: 'masakan', energyRestore: 32 },
+  { id: 'olahan_daging', name: 'Tumis Daging Rempah', icon: '🍛', sellPrice: 88, category: 'masakan', energyRestore: 58 }
 ];
 
 export const PRODUCT_MAP = Object.fromEntries(FARM_PRODUCTS.map((p) => [p.id, p]));
+
+export const COOKING_RECIPES = [
+  {
+    id: 'cook_telur_goreng',
+    name: 'Telur Goreng Hangat',
+    icon: '🍳',
+    outputId: 'telur_goreng',
+    inputs: [{ anyOf: ['telur_segar', 'telur_bebek'], qty: 1, label: '1 Telur' }],
+    duration: 5,
+    energyRestore: 28,
+    xp: 16
+  },
+  {
+    id: 'cook_roti',
+    name: 'Roti Desa Panggang',
+    icon: '🍞',
+    outputId: 'roti_desa',
+    inputs: [{ anyOf: ['gandum', 'tepung_gandum'], qty: 1, label: '1 Gandum / Tepung' }],
+    duration: 6,
+    energyRestore: 36,
+    xp: 18
+  },
+  {
+    id: 'cook_sup',
+    name: 'Sup Sayuran Segar',
+    icon: '🍲',
+    outputId: 'sup_sayuran',
+    inputs: [
+      { anyOf: ['wortel_segar'], qty: 1, label: '1 Wortel' },
+      { anyOf: ['kangkung_air', 'rumput_gajah'], qty: 1, label: '1 Kangkung / Hijauan' }
+    ],
+    duration: 7,
+    energyRestore: 42,
+    xp: 20
+  },
+  {
+    id: 'cook_susu_hangat',
+    name: 'Susu Hangat Madu',
+    icon: '🥛',
+    outputId: 'susu_hangat',
+    inputs: [{ anyOf: ['susu_murni', 'susu_kambing'], qty: 1, label: '1 Susu' }],
+    duration: 4,
+    energyRestore: 34,
+    xp: 15
+  },
+  {
+    id: 'cook_kue',
+    name: 'Kue Spesial Lembah',
+    icon: '🎂',
+    outputId: 'kue_spesial',
+    inputs: [
+      { anyOf: ['telur_segar', 'telur_bebek'], qty: 1, label: '1 Telur' },
+      { anyOf: ['gandum', 'tepung_gandum'], qty: 1, label: '1 Gandum / Tepung' },
+      { anyOf: ['buah_segar'], qty: 1, label: '1 Buah Berry' }
+    ],
+    duration: 8,
+    energyRestore: 52,
+    xp: 26
+  },
+  {
+    id: 'cook_salad',
+    name: 'Salad Kebun Segar',
+    icon: '🥗',
+    outputId: 'salad_segar',
+    inputs: [
+      { anyOf: ['wortel_segar'], qty: 1, label: '1 Wortel' },
+      { anyOf: ['buah_segar', 'kangkung_air'], qty: 1, label: '1 Buah / Kangkung' }
+    ],
+    duration: 4,
+    energyRestore: 32,
+    xp: 16
+  },
+  {
+    id: 'cook_daging',
+    name: 'Tumis Daging Rempah',
+    icon: '🍛',
+    outputId: 'olahan_daging',
+    inputs: [
+      { anyOf: ['daging_segar_pasar'], qty: 1, label: '1 Daging Pasar' },
+      { anyOf: ['wortel_segar', 'jagung_pipil'], qty: 1, label: '1 Wortel / Jagung' }
+    ],
+    duration: 8,
+    energyRestore: 58,
+    xp: 28
+  }
+];
+
+export const COOKING_MAP = Object.fromEntries(COOKING_RECIPES.map((r) => [r.id, r]));
+
+export const MARKET_GROCERIES = [
+  { id: 'daging_segar_pasar', name: 'Daging Segar Pasar', icon: '🥩', cost: 28, desc: 'Bahan segar dari pasar desa untuk memasak Tumis Daging Rempah.' }
+];
 
 export const RECIPES = [
   {

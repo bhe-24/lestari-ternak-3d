@@ -23,7 +23,7 @@ export const DEFAULT_AUDIO_SETTINGS = {
 };
 
 const SR = 22050;
-const MAX_VOICES = 14;
+const MAX_VOICES = 18;
 const MAX_SPATIAL_DIST = 26;
 
 function clamp(v, min = 0, max = 1) {
@@ -118,8 +118,10 @@ class AudioManager {
     this.musicGain = null;
     this.sfxGain = null;
     this.ambientGain = null;
+    this.voiceGain = null;
     this.waterGain = null;
     this.windGain = null;
+    this.rainGain = null;
 
     this.settings = cloneAudioSettings();
     this.buffers = new Map();
@@ -130,15 +132,20 @@ class AudioManager {
     this._birdTimer = null;
     this._musicTimer = null;
     this._musicStep = 0;
+    this._indoorMode = false;
+    this._lastWeather = 'cerah';
+    this._lastWaterDist = 30;
 
     this.isSpeaking = false;
     this._speakingListeners = new Set();
     this._fallbackTimer = null;
 
     // Hook for Android native TTS completion callback
-    window.__onAndroidTtsState = (speaking) => {
-      this._setSpeaking(!!speaking);
-    };
+    if (typeof window !== 'undefined') {
+      window.__onAndroidTtsState = (speaking) => {
+        this._setSpeaking(!!speaking);
+      };
+    }
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
@@ -187,10 +194,14 @@ class AudioManager {
     const now = this.ctx.currentTime;
     const s = this.settings;
     const m = s.muted;
+    const ambScale = this._indoorMode ? 0.22 : 0.52;
     this.masterGain.gain.setTargetAtTime(m.master ? 0 : s.master, now, 0.04);
     this.musicGain.gain.setTargetAtTime(m.music ? 0 : s.music * 0.48, now, 0.06);
     this.sfxGain.gain.setTargetAtTime(m.sfx ? 0 : s.sfx, now, 0.04);
-    this.ambientGain.gain.setTargetAtTime(m.ambient ? 0 : s.ambient * 0.52, now, 0.08);
+    this.ambientGain.gain.setTargetAtTime(m.ambient ? 0 : s.ambient * ambScale, now, 0.14);
+    if (this.voiceGain) {
+      this.voiceGain.gain.setTargetAtTime(m.voice ? 0 : s.voice * 0.9, now, 0.04);
+    }
   }
 
   onSpeakingChange(fn) {
@@ -204,6 +215,7 @@ class AudioManager {
   }
 
   unlock() {
+    if (typeof window === 'undefined') return;
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) {
@@ -221,10 +233,12 @@ class AudioManager {
       this.musicGain = this.ctx.createGain();
       this.sfxGain = this.ctx.createGain();
       this.ambientGain = this.ctx.createGain();
+      this.voiceGain = this.ctx.createGain();
 
       this.musicGain.connect(this.masterGain);
       this.sfxGain.connect(this.masterGain);
       this.ambientGain.connect(this.masterGain);
+      this.voiceGain.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
 
       this._preloadBuffers();
@@ -236,6 +250,8 @@ class AudioManager {
     }
     this._unlocked = true;
     this._startAmbienceAndMusic();
+    this.setWeatherAudio(this._lastWeather);
+    this.setWaterProximity(this._lastWaterDist);
   }
 
   _preloadBuffers() {
@@ -700,6 +716,185 @@ class AudioManager {
         d[i] = v;
       }
     }));
+
+    // ===== FASE 7: BUILDING, DOOR, COOKING, WATER, SLEEP (OFFLINE DSP, DROP-IN READY) =====
+    this.buffers.set('build_place', makeBuf(ctx, 0.28, (d, n) => {
+      const rng = seededRand(515);
+      const bp = bpState(520, 1.5);
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        const knock = Math.sin(2 * Math.PI * (155 - t * 220) * t) * envADSR(t, 0.14, 0.004, 0.03, 0.3, 0.06) * 0.42;
+        const tap2 = t >= 0.09 ? Math.sin(2 * Math.PI * 310 * (t - 0.09)) * envADSR(t - 0.09, 0.12, 0.004, 0.025, 0.35, 0.05) * 0.28 : 0;
+        const wood = bpStep(bp, (rng() - 0.5) * 0.65) * envADSR(t, 0.16, 0.005, 0.03, 0.25, 0.06) * 0.35;
+        d[i] = knock + tap2 + wood;
+      }
+    }));
+
+    this.buffers.set('build_rotate', makeBuf(ctx, 0.14, (d, n) => {
+      const rng = seededRand(616);
+      const bp = bpState(1450, 2.2);
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        const click = Math.sin(2 * Math.PI * (480 + t * 1400) * t) * envADSR(t, 0.08, 0.004, 0.02, 0.35, 0.04) * 0.22;
+        const swish = bpStep(bp, (rng() - 0.5) * 0.5) * envADSR(t, 0.13, 0.01, 0.03, 0.3, 0.05) * 0.25;
+        d[i] = click + swish;
+      }
+    }));
+
+    this.buffers.set('build_remove', makeBuf(ctx, 0.3, (d, n) => {
+      const rng = seededRand(717);
+      const bp = bpState(380, 1.2);
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        const drop = Math.sin(2 * Math.PI * (190 - t * 320) * t) * envADSR(t, 0.22, 0.005, 0.04, 0.35, 0.08) * 0.34;
+        const crumble = bpStep(bp, (rng() - 0.5) * 0.8) * envADSR(t, 0.26, 0.01, 0.05, 0.28, 0.08) * 0.32;
+        d[i] = drop + crumble;
+      }
+    }));
+
+    this.buffers.set('door_open', makeBuf(ctx, 0.44, (d, n) => {
+      const rng = seededRand(818);
+      const bp = bpState(950, 2.8);
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        const latch = t < 0.09 ? Math.sin(2 * Math.PI * 360 * t) * envADSR(t, 0.09, 0.003, 0.02, 0.35, 0.04) * 0.28 : 0;
+        const creakFreq = 260 + Math.sin(t * 28) * 32 + t * 90;
+        const creak = (t >= 0.07 && t < 0.34)
+          ? Math.sin(2 * Math.PI * creakFreq * (t - 0.07)) * envADSR(t - 0.07, 0.27, 0.03, 0.06, 0.4, 0.09) * 0.14
+          : 0;
+        const thump = t >= 0.29 ? Math.sin(2 * Math.PI * 115 * (t - 0.29)) * envADSR(t - 0.29, 0.14, 0.005, 0.03, 0.3, 0.06) * 0.32 : 0;
+        const air = bpStep(bp, (rng() - 0.5) * 0.3) * envADSR(t, 0.32, 0.04, 0.08, 0.2, 0.1) * 0.12;
+        d[i] = latch + creak + thump + air;
+      }
+    }));
+
+    this.buffers.set('cook_sizzle', makeBuf(ctx, 0.72, (d, n) => {
+      const rng = seededRand(919);
+      const bp = bpState(3400, 1.1);
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        const crackle = Math.random() > 0.992 ? (rng() - 0.5) * 1.4 : 0;
+        const base = (rng() - 0.5) * 0.58 + crackle * 0.35;
+        d[i] = bpStep(bp, base) * envADSR(t, 0.72, 0.05, 0.1, 0.75, 0.22) * 0.46;
+      }
+    }));
+
+    this.buffers.set('cook_boil', makeBuf(ctx, 0.7, (d, n) => {
+      const rng = seededRand(1010);
+      const pops = [[0.06, 0.08, 320, 680], [0.22, 0.07, 420, 820], [0.38, 0.09, 280, 620], [0.54, 0.08, 460, 910]];
+      const bp = bpState(680, 1.4);
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        let v = bpStep(bp, (rng() - 0.5) * 0.25) * envADSR(t, 0.7, 0.05, 0.1, 0.5, 0.2);
+        for (const [st, dur, fA, fB] of pops) {
+          if (t >= st && t < st + dur) {
+            const lt = (t - st) / dur;
+            const ph = 2 * Math.PI * (fA * (t - st) + 0.5 * (fB - fA) * (t - st) * lt);
+            v += Math.sin(ph) * envADSR(t - st, dur, 0.008, 0.02, 0.55, 0.03) * 0.22;
+          }
+        }
+        d[i] = v;
+      }
+    }));
+
+    this.buffers.set('cook_done', makeBuf(ctx, 0.65, (d, n) => {
+      const notes = [[0.0, 0.28, 783.99], [0.1, 0.3, 1046.5], [0.2, 0.42, 1318.51]];
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        let v = 0;
+        for (const [st, dur, f] of notes) {
+          if (t >= st && t < st + dur) {
+            const lt = t - st;
+            v += (Math.sin(2 * Math.PI * f * lt) + 0.3 * Math.sin(4 * Math.PI * f * lt)) * Math.exp(-lt * 5.2) * 0.26;
+          }
+        }
+        d[i] = v;
+      }
+    }));
+
+    this.buffers.set('water_splash', makeBuf(ctx, 0.52, (d, n) => {
+      const rng = seededRand(1212);
+      const bp = bpState(1100, 0.9);
+      const drops = [[0.14, 0.08, 520, 1060], [0.28, 0.09, 640, 1280]];
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        let v = bpStep(bp, (rng() - 0.5) * 1.15) * envADSR(t, 0.46, 0.008, 0.09, 0.38, 0.22) * 0.62;
+        for (const [st, dur, fA, fB] of drops) {
+          if (t >= st && t < st + dur) {
+            const lt = (t - st) / dur;
+            const ph = 2 * Math.PI * (fA * (t - st) + 0.5 * (fB - fA) * (t - st) * lt);
+            v += Math.sin(ph) * envADSR(t - st, dur, 0.006, 0.015, 0.4, 0.03) * 0.2;
+          }
+        }
+        d[i] = v;
+      }
+    }));
+
+    this.buffers.set('water_swim', makeBuf(ctx, 0.38, (d, n) => {
+      const rng = seededRand(1313);
+      const bp = bpState(680, 1.3);
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        d[i] = bpStep(bp, (rng() - 0.5) * 0.85) * envADSR(t, 0.38, 0.04, 0.09, 0.55, 0.16) * 0.44;
+      }
+    }));
+
+    this.buffers.set('water_bubbles', makeBuf(ctx, 0.48, (d, n) => {
+      const pops = [[0.0, 0.11, 240, 620], [0.13, 0.11, 310, 760], [0.27, 0.12, 380, 920]];
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        let v = 0;
+        for (const [st, dur, fA, fB] of pops) {
+          if (t >= st && t < st + dur) {
+            const lt = (t - st) / dur;
+            const ph = 2 * Math.PI * (fA * (t - st) + 0.5 * (fB - fA) * (t - st) * lt);
+            v += Math.sin(ph) * envADSR(t - st, dur, 0.012, 0.025, 0.6, 0.04) * 0.28;
+          }
+        }
+        d[i] = v;
+      }
+    }));
+
+    this.buffers.set('sleep_chime', makeBuf(ctx, 1.25, (d, n) => {
+      const notes = [[0.0, 0.65, 392.0], [0.22, 0.72, 493.88], [0.44, 0.78, 587.33], [0.66, 0.58, 783.99]];
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        let v = 0;
+        for (const [st, dur, f] of notes) {
+          if (t >= st && t < st + dur) {
+            const lt = t - st;
+            v += Math.sin(2 * Math.PI * f * lt) * Math.exp(-lt * 2.8) * envADSR(lt, dur, 0.04, 0.1, 0.6, 0.28) * 0.22;
+          }
+        }
+        d[i] = v;
+      }
+    }));
+
+    this.buffers.set('morning_rooster', makeBuf(ctx, 0.95, (d, n) => {
+      const segs = [
+        [0.0, 0.14, 540, 740],
+        [0.16, 0.14, 620, 880],
+        [0.33, 0.42, 920, 620]
+      ];
+      const f1 = bpState(1250, 2.8);
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        let v = 0;
+        for (const [st, dur, fA, fB] of segs) {
+          if (t >= st && t < st + dur) {
+            const lt = (t - st) / dur;
+            const ph = 2 * Math.PI * (fA * (t - st) + 0.5 * (fB - fA) * (t - st) * lt);
+            const raw = Math.sin(ph) * 0.65 + Math.sin(ph * 2) * 0.3 + Math.sin(ph * 3) * 0.15;
+            v += bpStep(f1, raw) * envADSR(t - st, dur, 0.015, 0.04, 0.72, 0.08);
+          }
+        }
+        if (t >= 0.48) {
+          const lt = t - 0.48;
+          v += Math.sin(2 * Math.PI * 659.25 * lt) * Math.exp(-lt * 4.5) * 0.18;
+        }
+        d[i] = v * 0.65;
+      }
+    }));
   }
 
   _startAmbienceAndMusic() {
@@ -781,39 +976,52 @@ class AudioManager {
   }
 
   setWaterProximity(dist) {
-    if (!this.waterGain || !this.ctx) return;
-    const target = clamp(1 - dist / 15, 0.03, 0.72);
+    this._lastWaterDist = dist;
+    if (!this.waterGain || !this.ctx || !this._unlocked) return;
+    const scale = this._indoorMode ? 0.12 : 1;
+    const target = clamp(1 - dist / 18, 0.03, 0.72) * scale;
     this.waterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.12);
   }
 
   setWeatherAudio(weather = 'cerah') {
-    if (!this.ctx) return;
+    this._lastWeather = weather;
+    if (!this.ctx || !this._unlocked) return;
     const now = this.ctx.currentTime;
+    const scale = this._indoorMode ? 0.24 : 1;
     if (this.rainGain) {
-      const rTarget = weather === 'hujan_deras' ? 0.78 : weather === 'hujan' ? 0.42 : 0.0;
+      const rTarget = (weather === 'hujan_deras' ? 0.78 : weather === 'hujan' ? 0.42 : 0.0) * scale;
       this.rainGain.gain.setTargetAtTime(rTarget, now, 0.45);
     }
     if (this.windGain) {
-      const wTarget = (weather === 'berangin' || weather === 'hujan_deras') ? 0.85 : weather === 'bersalju' ? 0.55 : 0.38;
+      const wTarget = ((weather === 'berangin' || weather === 'hujan_deras') ? 0.85 : weather === 'bersalju' ? 0.55 : 0.38) * scale;
       this.windGain.gain.setTargetAtTime(wTarget, now, 0.5);
     }
   }
 
+  setIndoorMode(isIndoor) {
+    this._indoorMode = !!isIndoor;
+    if (!this.ctx || !this._unlocked) return;
+    this._syncGains();
+    this.setWeatherAudio(this._lastWeather);
+    this.setWaterProximity(this._lastWaterDist);
+  }
+
   vibrate(ms = 35) {
-    if (!this._unlocked) return;
+    if (!this._unlocked || typeof window === 'undefined') return;
     if (window.AndroidBridge && typeof window.AndroidBridge.vibrate === 'function') {
       try { window.AndroidBridge.vibrate(ms); return; } catch {}
     }
-    if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) {
+    if (typeof navigator !== 'undefined' && navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) {
       try { navigator.vibrate(ms); } catch {}
     }
   }
 
   playBuffer(name, { bus = 'sfx', volume = 1, rate = 1, x = null, z = null, distance = null } = {}) {
-    if (!this.ctx || !this.buffers.has(name)) return;
+    if (!this.ctx || !this._unlocked || !this.buffers.has(name)) return;
     if (this.settings.muted.master) return;
     if (bus === 'sfx' && this.settings.muted.sfx) return;
     if (bus === 'ambient' && this.settings.muted.ambient) return;
+    if (bus === 'voice' && this.settings.muted.voice) return;
 
     let dist = distance;
     let pan = 0;
@@ -847,7 +1055,13 @@ class AudioManager {
     const g = this.ctx.createGain();
     g.gain.value = clamp(volume * atten, 0, 1.2);
 
-    const targetBus = bus === 'ambient' ? this.ambientGain : bus === 'music' ? this.musicGain : this.sfxGain;
+    const targetBus = bus === 'ambient'
+      ? this.ambientGain
+      : bus === 'music'
+        ? this.musicGain
+        : bus === 'voice'
+          ? (this.voiceGain || this.sfxGain)
+          : this.sfxGain;
     if (pan !== 0 && typeof this.ctx.createStereoPanner === 'function') {
       const panner = this.ctx.createStereoPanner();
       panner.pan.value = pan;
@@ -869,26 +1083,26 @@ class AudioManager {
 
   play(type, opts = {}) {
     if (this.settings.muted.sfx || this.settings.muted.master) return;
-    this.unlock();
-    if (!this.ctx) return;
+    if (!this._unlocked || !this.ctx) return;
 
     const alias = {
       cluck: 'animal_ayam',
       moo: 'animal_sapi',
-      buffalo: 'animal_kerbau'
+      buffalo: 'animal_kerbau',
+      door: 'door_open'
     };
-    const key = alias[type] || type;
-    if (this.buffers.has(key)) {
+    const key = alias[type] || (this.buffers.has(type) ? type : null);
+    if (key && this.buffers.has(key)) {
       this.playBuffer(key, { bus: 'sfx', ...opts });
     }
     if (type === 'poison') this.vibrate(140);
     if (type === 'levelup') this.vibrate(90);
+    if (type === 'cook_done') this.vibrate(55);
   }
 
   playAnimalSound(species, { x = null, z = null, distance = null, growthT = 1 } = {}) {
     if (this.settings.muted.sfx || this.settings.muted.master) return;
-    this.unlock();
-    if (!this.ctx) return;
+    if (!this._unlocked || !this.ctx) return;
     const key = this.buffers.has(`animal_${species}`) ? `animal_${species}` : 'animal_sapi';
     const gT = clamp(growthT, 0, 1);
     const rate = (1.26 - 0.26 * gT) * (0.95 + Math.random() * 0.1);
@@ -904,6 +1118,112 @@ class AudioManager {
       volume: running ? 0.55 : 0.34,
       rate: (running ? 1.08 : 0.96) + (Math.random() - 0.5) * 0.12
     });
+  }
+
+  // Sistem suara karakter NPC berintonasi & formant unik (drop-in ready untuk rekaman asli .ogg/.mp3).
+  // Mengembalikan estimasi durasi dalam milidetik agar animasi mulut (lip-sync) sinkron.
+  playNpcVoice(npcId = 'pak_budi', emotion = 'greeting') {
+    const profiles = {
+      pak_budi: { f0: 122, f1: 460, f2: 1060, f3: 2350, speed: 0.95, vib: 4.8 },
+      ibu_ratna: { f0: 215, f1: 580, f2: 1420, f3: 2750, speed: 0.98, vib: 5.5 },
+      drh_sari: { f0: 248, f1: 660, f2: 1680, f3: 2950, speed: 1.06, vib: 5.0 },
+      bang_darmo: { f0: 104, f1: 420, f2: 920, f3: 2200, speed: 0.9, vib: 4.2 },
+      mbak_citra: { f0: 232, f1: 620, f2: 1550, f3: 2850, speed: 1.12, vib: 5.8 },
+      raka: { f0: 312, f1: 780, f2: 1950, f3: 3250, speed: 1.22, vib: 6.4 }
+    };
+    const p = profiles[npcId] || profiles.pak_budi;
+    const emoMap = {
+      greeting: { syl: 3, pitchMul: 1.0, contour: [1.0, 1.14, 1.04], gap: 0.055 },
+      happy: { syl: 4, pitchMul: 1.1, contour: [1.04, 1.2, 1.12, 1.28], gap: 0.045 },
+      laugh: { syl: 4, pitchMul: 1.12, contour: [1.22, 1.05, 1.25, 1.08], gap: 0.04 },
+      surprised: { syl: 2, pitchMul: 1.22, contour: [1.05, 1.48], gap: 0.05 },
+      sad: { syl: 3, pitchMul: 0.86, contour: [1.0, 0.9, 0.78], gap: 0.085 },
+      talk: { syl: 4, pitchMul: 1.0, contour: [0.96, 1.1, 0.98, 1.05], gap: 0.05 }
+    };
+    const emo = emoMap[emotion] || emoMap.greeting;
+    const estMs = Math.round(((emo.syl * 0.14 + emo.syl * emo.gap) / p.speed) * 1000) + 220;
+
+    if (this.settings.muted.voice || this.settings.muted.master) return estMs;
+    if (!this._unlocked || !this.ctx) return estMs;
+
+    // Jika file rekaman manusia asli sudah dimuat via loadExternalManifest(), pakai langsung
+    const exactKey = `npc_${npcId}_${emotion}`;
+    const baseKey = `npc_${npcId}`;
+    if (this.buffers.has(exactKey)) {
+      const durMs = Math.round(this.buffers.get(exactKey).duration * 1000);
+      this.playBuffer(exactKey, { bus: 'voice', volume: 0.95, rate: 0.97 + Math.random() * 0.06 });
+      return durMs;
+    }
+    if (this.buffers.has(baseKey)) {
+      const durMs = Math.round(this.buffers.get(baseKey).duration * 1000);
+      this.playBuffer(baseKey, { bus: 'voice', volume: 0.92, rate: (emotion === 'sad' ? 0.92 : emotion === 'happy' ? 1.06 : 1.0) * (0.97 + Math.random() * 0.06) });
+      return durMs;
+    }
+
+    // Sintesis formant vokal ringan (non-robotik, variasi intonasi alami)
+    const totalSec = estMs / 1000;
+    const randSeed = Math.floor(Math.random() * 9000) + 100;
+    const key = `_tmp_npc_${npcId}_${emotion}`;
+    const buf = makeBuf(this.ctx, totalSec, (d, n) => {
+      const rng = seededRand(randSeed);
+      const jitter = 0.94 + rng() * 0.12;
+      const b1 = bpState(p.f1 * (0.94 + rng() * 0.12), 4.2);
+      const b2 = bpState(p.f2 * (0.94 + rng() * 0.12), 5.0);
+      const b3 = bpState(p.f3, 5.5);
+      let cursor = 0.02;
+      let ph = 0;
+      const sylDurBase = 0.125 / p.speed;
+      const segs = [];
+      for (let s = 0; s < emo.syl; s++) {
+        const dur = sylDurBase * (0.86 + rng() * 0.3);
+        const target = p.f0 * emo.pitchMul * jitter * (emo.contour[s % emo.contour.length] || 1.0);
+        segs.push([cursor, dur, target]);
+        cursor += dur + (emo.gap / p.speed) * (0.8 + rng() * 0.45);
+      }
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        let v = 0;
+        for (let s = 0; s < segs.length; s++) {
+          const [st, dur, fBase] = segs[s];
+          if (t >= st && t < st + dur) {
+            const lt = (t - st) / dur;
+            const glide = emotion === 'surprised' ? 1 + lt * 0.25 : emotion === 'sad' ? 1 - lt * 0.18 : Math.sin(lt * Math.PI) * 0.08 + 0.96;
+            const f = fBase * glide + Math.sin(2 * Math.PI * p.vib * t) * (fBase * 0.018);
+            ph += (2 * Math.PI * f) / SR;
+            // Sinyal glottal lembut (harmonik meluruh) + sedikit napas
+            const glot = (Math.sin(ph) * 0.65 + Math.sin(ph * 2) * 0.38 + Math.sin(ph * 3) * 0.22 + Math.sin(ph * 4) * 0.12 + (rng() - 0.5) * 0.06) * 0.5;
+            const env = envADSR(t - st, dur, 0.018, 0.03, 0.78, 0.045);
+            v += (bpStep(b1, glot) * 0.85 + bpStep(b2, glot) * 0.55 + bpStep(b3, glot) * 0.24) * env;
+          }
+        }
+        d[i] = v * 0.95;
+      }
+      lpFilter(d, 0.62);
+    });
+    this.buffers.set(key, buf);
+    this.playBuffer(key, { bus: 'voice', volume: 0.78 });
+    return estMs;
+  }
+
+  // Drop-in loader untuk mengganti placeholder DSP dengan rekaman asli .ogg/.mp3 berlisensi CC0/Royalty-Free
+  async loadExternalManifest(manifest = {}) {
+    if (!this.ctx || typeof fetch !== 'function') return { loaded: 0, failed: Object.keys(manifest).length };
+    let loaded = 0;
+    let failed = 0;
+    const entries = Object.entries(manifest);
+    await Promise.all(entries.map(async ([key, url]) => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const arr = await res.arrayBuffer();
+        const decoded = await this.ctx.decodeAudioData(arr);
+        this.buffers.set(key, decoded);
+        loaded += 1;
+      } catch {
+        failed += 1;
+      }
+    }));
+    return { loaded, failed };
   }
 
   speakIndonesian(text) {

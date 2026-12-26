@@ -17,6 +17,25 @@ import {
   DEFAULT_CHARACTER
 } from './CharacterModel.js';
 import { WorldChunkManager, WORLD_STATIONS } from './WorldChunks.js';
+import {
+  buildLongRiverSystem,
+  animateLongRiver,
+  getWaterInfo,
+  getBridgeAt,
+  isNearWater
+} from './river.js';
+import {
+  BUILDING_MAP,
+  FURNITURE_MAP,
+  createBuildingMesh,
+  createFurnitureMesh,
+  setGhostState
+} from './BuildingModels.js';
+import {
+  HomeInteriorManager,
+  HOME_BOUNDS,
+  HOME_DOOR_POS
+} from './HomeInterior.js';
 
 export { ZONES };
 
@@ -82,6 +101,18 @@ export class FarmScene {
       exprOverride: null,
       exprTimer: 0,
       climbedNotified: false,
+      inWater: false,
+      waterDepth: 0,
+      waterBody: null,
+      swimming: false,
+      breath: 100,
+      drowning: false,
+      drownTimer: 0,
+      swimSfxTimer: 0,
+      bubbleSfxTimer: 0,
+      sitting: false,
+      sleeping: false,
+      sitTarget: null,
       keys: new Set()
     };
 
@@ -114,6 +145,7 @@ export class FarmScene {
     this.upgradeMeshes = new Map();
     this.workshopWheel = null;
     this.isCraftingActive = false;
+    this.isCookingActive = false;
     this.unlockedRegions = new Set(REGIONS.filter((r) => r.defaultUnlocked).map((r) => r.id));
     this.lastLockedWarn = 0;
     this.envState = { dayProgress: 0.2, weather: 'cerah', season: 'semi' };
@@ -127,6 +159,7 @@ export class FarmScene {
     this.tempProps = [];
     this.clouds = [];
     this.streamRipples = [];
+    this.riverSys = null;
     this.grassData = [];
     this.grassMesh = null;
     this.grassDummy = new THREE.Object3D();
@@ -140,12 +173,38 @@ export class FarmScene {
     this.lastRegionId = 'green_valley';
     this.lastChunkUpdate = 0;
     this._charConfig = { ...DEFAULT_CHARACTER };
+    this._lastWaterKey = '';
+
+    // Phase 7: Placed Buildings, Home Interior & Build Mode
+    this.outdoorGroup = new THREE.Group();
+    this.scene.add(this.outdoorGroup);
+    this.placedBuildingMeshes = new Map();
+    this.placedBuildingsRef = [];
+    this.homeStyleRef = {};
+    this.isIndoors = false;
+    this.currentRoom = null;
+    this.lastRoomId = '';
+    this.savedOutdoorPos = new THREE.Vector3(0, 0, 2.2);
+    this.build = {
+      active: false,
+      scope: 'outdoor', // outdoor | indoor
+      mode: 'place',    // place | move
+      typeId: null,
+      selectedUid: null,
+      ghost: null,
+      x: 0,
+      z: 0,
+      rot: 0,
+      valid: false,
+      dragging: false
+    };
 
     this.clock = new THREE.Clock();
     this.elapsed = 0;
     this.animalsStateRef = [];
 
     this._buildLighting();
+    const preOutdoorCount = this.scene.children.length;
     this._buildCoreFarm();
     this._buildStreamAndBridge();
     this._buildInteractiveGrass();
@@ -153,11 +212,28 @@ export class FarmScene {
     this._buildWorkshop();
     this._buildPenUpgrades();
     this._buildWeatherAndStars();
+    // Pindahkan seluruh objek eksterior ke outdoorGroup agar masuk/keluar rumah instan & ringan
+    const toMove = this.scene.children.slice(preOutdoorCount);
+    toMove.forEach((child) => {
+      if (child !== this.outdoorGroup) {
+        this.scene.remove(child);
+        this.outdoorGroup.add(child);
+      }
+    });
+
     this._buildRings();
     this._buildPeternak();
+    const preNpcCount = this.scene.children.length;
     this._buildNpcs();
     this._buildStoryMarkers();
-    this.chunks = new WorldChunkManager(this.scene);
+    const npcMove = this.scene.children.slice(preNpcCount);
+    npcMove.forEach((child) => {
+      this.scene.remove(child);
+      this.outdoorGroup.add(child);
+    });
+
+    this.chunks = new WorldChunkManager(this.outdoorGroup);
+    this.homeInterior = new HomeInteriorManager(this.scene);
     this._bindEvents();
     this._updateCameraImmediate();
 
@@ -551,62 +627,7 @@ export class FarmScene {
   }
 
   _buildStreamAndBridge() {
-    // Gentle sunlit stream running north-south east of the barn toward Perkebunan Hijauan
-    const bankMat = new THREE.MeshStandardMaterial({ color: 0x9e835c, roughness: 0.95 });
-    const streamMat = new THREE.MeshStandardMaterial({
-      color: 0x43a1c2,
-      roughness: 0.16,
-      metalness: 0.14,
-      transparent: true,
-      opacity: 0.88
-    });
-
-    const bank = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.06, 28), bankMat);
-    bank.position.set(13.8, 0.015, 0.5);
-    bank.receiveShadow = true;
-    this.scene.add(bank);
-
-    const water = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.05, 27.6), streamMat);
-    water.position.set(13.8, 0.045, 0.5);
-    water.receiveShadow = true;
-    this.scene.add(water);
-
-    // Animated water foam/shimmer strips flowing smoothly downstream
-    const rippleMat = new THREE.MeshBasicMaterial({ color: 0xe6f8ff, transparent: true, opacity: 0.45 });
-    for (let i = 0; i < 8; i++) {
-      const r = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.015, 0.24), rippleMat);
-      r.position.set(13.8 + (i % 2 === 0 ? -0.42 : 0.42), 0.08, -12 + i * 3.4);
-      r.userData = { speed: 1.8 + (i % 3) * 0.25 };
-      this.streamRipples.push(r);
-      this.scene.add(r);
-    }
-
-    // Charming wooden footbridge crossing at the main path (z = -0.8)
-    const bridge = new THREE.Group();
-    bridge.position.set(13.8, 0, -0.8);
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.88 });
-    const railMat = new THREE.MeshStandardMaterial({ color: 0x6f451f, roughness: 0.9 });
-    for (let i = -4; i <= 4; i++) {
-      const plank = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 2.5), woodMat);
-      const arcY = 0.24 + (1 - Math.abs(i) / 4) * 0.18;
-      plank.position.set(i * 0.48, arcY, 0);
-      plank.castShadow = true;
-      plank.receiveShadow = true;
-      bridge.add(plank);
-    }
-    [-1.12, 1.12].forEach((zSide) => {
-      [-1.7, 0, 1.7].forEach((xPost) => {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.95, 0.14), railMat);
-        post.position.set(xPost, 0.62, zSide);
-        post.castShadow = true;
-        bridge.add(post);
-      });
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.1, 0.12), railMat);
-      rail.position.set(0, 1.0, zSide);
-      rail.castShadow = true;
-      bridge.add(rail);
-    });
-    this.scene.add(bridge);
+    this.riverSys = buildLongRiverSystem(this.scene);
   }
 
   _buildInteractiveGrass() {
@@ -1501,7 +1522,7 @@ export class FarmScene {
 
     for (const [id, mesh] of this.animalMeshes.entries()) {
       if (!aliveIds.has(id)) {
-        this.scene.remove(mesh);
+        this.outdoorGroup.remove(mesh);
         this.animalMeshes.delete(id);
         const badge = this.animalBadges.get(id);
         if (badge) badge.remove();
@@ -1536,7 +1557,7 @@ export class FarmScene {
         };
         a.activity = 'idle';
         mesh.traverse((child) => { child.userData.animalId = a.id; });
-        this.scene.add(mesh);
+        this.outdoorGroup.add(mesh);
         this.animalMeshes.set(a.id, mesh);
 
         const badge = document.createElement('button');
@@ -1976,6 +1997,14 @@ export class FarmScene {
     });
 
     const onDown = (x, y) => {
+      if (this.build.active) {
+        this.build.dragging = true;
+        this.orbit.isDragging = true;
+        this.orbit.moved = false;
+        this.orbit.lastX = x;
+        this.orbit.lastY = y;
+        return;
+      }
       this.orbit.isDragging = true;
       this.orbit.moved = false;
       this.orbit.lastX = x;
@@ -1986,6 +2015,13 @@ export class FarmScene {
       const dx = x - this.orbit.lastX;
       const dy = y - this.orbit.lastY;
       if (Math.hypot(dx, dy) > 4) this.orbit.moved = true;
+      if (this.build.active && this.build.dragging && this.build.ghost) {
+        // Seret hantu bangunan/furnitur jika jari menekan area lantai/tanah dekat objek
+        this._dragBuildGhostToScreen(x, y);
+        this.orbit.lastX = x;
+        this.orbit.lastY = y;
+        return;
+      }
       this.orbit.goalTheta -= dx * 0.0058;
       this.orbit.goalPhi = THREE.MathUtils.clamp(this.orbit.goalPhi - dy * 0.0048, 0.42, 1.3);
       this.orbit.lastX = x;
@@ -1994,6 +2030,7 @@ export class FarmScene {
     const onUp = (x, y) => {
       const wasClick = this.orbit.isDragging && !this.orbit.moved;
       this.orbit.isDragging = false;
+      this.build.dragging = false;
       if (wasClick) this._handleTap(x, y);
     };
 
@@ -2010,6 +2047,7 @@ export class FarmScene {
         onDown(e.touches[0].clientX, e.touches[0].clientY);
       } else if (e.touches.length === 2) {
         this.orbit.isDragging = false;
+        this.build.dragging = false;
         this.orbit.pinchDist = Math.hypot(
           e.touches[0].clientX - e.touches[1].clientX,
           e.touches[0].clientY - e.touches[1].clientY
@@ -2036,11 +2074,61 @@ export class FarmScene {
   }
 
   _handleTap(clientX, clientY) {
-    if (this.orbit.overviewMode) return;
+    if (this.orbit.overviewMode && !this.build.active) return;
     const rect = this.canvas.getBoundingClientRect();
     this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointer, this.camera);
+
+    // Build Mode tap: pilih objek terpasang atau pindah posisi preview
+    if (this.build.active) {
+      if (this.build.scope === 'indoor') {
+        const fHits = this.raycaster.intersectObjects(this.homeInterior.getFurnitureMeshes(), true);
+        if (fHits.length > 0 && fHits[0].object.userData.furnitureUid) {
+          this.selectBuildObject(fHits[0].object.userData.furnitureUid);
+          return;
+        }
+        this._dragBuildGhostToScreen(clientX, clientY);
+        return;
+      }
+      const bHits = this.raycaster.intersectObjects(Array.from(this.placedBuildingMeshes.values()), true);
+      if (bHits.length > 0 && bHits[0].object.userData.buildingUid) {
+        this.selectBuildObject(bHits[0].object.userData.buildingUid);
+        return;
+      }
+      this._dragBuildGhostToScreen(clientX, clientY);
+      return;
+    }
+
+    // Mode Interior Rumah
+    if (this.isIndoors) {
+      if (this.homeInterior.doorMesh) {
+        const dHits = this.raycaster.intersectObject(this.homeInterior.doorMesh, false);
+        if (dHits.length > 0) {
+          if (this.callbacks.onInteractIndoor) this.callbacks.onInteractIndoor({ type: 'exit_door', id: 'front_door' });
+          return;
+        }
+      }
+      const fHits = this.raycaster.intersectObjects(this.homeInterior.getFurnitureMeshes(), true);
+      if (fHits.length > 0) {
+        const uid = fHits[0].object.userData.furnitureUid;
+        const furn = this.homeInterior.furnitureList.find((f) => f.uid === uid);
+        if (furn) {
+          this.standUp();
+          this.guidePeternakTo(furn.x, furn.z);
+          if (this.callbacks.onSelectFurniture) this.callbacks.onSelectFurniture(furn);
+          return;
+        }
+      }
+      if (this.homeInterior.floorMesh) {
+        const gHits = this.raycaster.intersectObject(this.homeInterior.floorMesh, false);
+        if (gHits.length > 0) {
+          this.standUp();
+          this.guidePeternakTo(gHits[0].point.x, gHits[0].point.z);
+        }
+      }
+      return;
+    }
 
     // 1. Check animals first -> walk smoothly toward clicked animal
     const hits = this.raycaster.intersectObjects(Array.from(this.animalMeshes.values()), true);
@@ -2081,6 +2169,23 @@ export class FarmScene {
       }
     }
 
+    // 2c. Check placed buildings (Rumah Utama / Dapur Luar / Penyimpanan)
+    const bList = Array.from(this.placedBuildingMeshes.values());
+    if (bList.length > 0) {
+      const bHits = this.raycaster.intersectObjects(bList, true);
+      if (bHits.length > 0) {
+        const uid = bHits[0].object.userData.buildingUid;
+        if (uid) {
+          const b = this.placedBuildingsRef.find((x) => x.uid === uid);
+          if (b) {
+            this.guidePeternakTo(b.x, b.z + 2.8);
+            if (this.callbacks.onSelectBuilding) this.callbacks.onSelectBuilding(b);
+            return;
+          }
+        }
+      }
+    }
+
     // 3. Otherwise walk directly to tapped spot on ground/hill!
     if (this.groundPlane) {
       const gHits = this.raycaster.intersectObject(this.groundPlane, false);
@@ -2091,7 +2196,20 @@ export class FarmScene {
   }
 
   _resolveObstacles(pos, prevX = pos.x, prevZ = pos.z) {
-    const all = [...this.coreObstacles, ...this.chunks.getObstacles()];
+    if (this.isIndoors) {
+      this.homeInterior.resolveBounds(pos);
+      return;
+    }
+    const placedObs = this.build.active
+      ? []
+      : this.placedBuildingsRef
+          .map((b) => {
+            const def = BUILDING_MAP[b.typeId];
+            if (!def || b.typeId === 'kebun_hias' || b.typeId === 'dekorasi_taman') return null;
+            return { x: b.x, z: b.z, r: Math.max(0.7, (def.radius || 1.6) * 0.72) };
+          })
+          .filter(Boolean);
+    const all = [...this.coreObstacles, ...this.chunks.getObstacles(), ...placedObs];
     for (const o of all) {
       const dx = pos.x - o.x;
       const dz = pos.z - o.z;
@@ -2124,11 +2242,11 @@ export class FarmScene {
     const { theta, phi, radius, target } = this.orbit;
     let cx = target.x + radius * Math.sin(phi) * Math.sin(theta);
     let cz = target.z + radius * Math.sin(phi) * Math.cos(theta);
-    const camGround = getTerrainHeight(cx, cz);
+    const camGround = this.isIndoors ? 0 : getTerrainHeight(cx, cz);
     let cy = Math.max(camGround + 1.15, target.y + radius * Math.cos(phi));
 
     // Lightweight anti-clip: keep camera gently pulled clear of main barn/solid landmarks
-    if (!this.orbit.overviewMode) {
+    if (!this.orbit.overviewMode && !this.isIndoors) {
       const solidWalls = [...this.coreObstacles.slice(0, 2), ...this.chunks.getObstacles()];
       for (const o of solidWalls) {
         const dx = cx - o.x;
@@ -2145,6 +2263,374 @@ export class FarmScene {
     this.camera.lookAt(target);
   }
 
+  // ===== FASE 7: BANGUNAN EKSTERIOR, BUILD MODE, INTERIOR RUMAH, & LIP-SYNC =====
+
+  syncPlacedBuildings(buildings = [], homeStyle = {}) {
+    this.placedBuildingsRef = Array.isArray(buildings) ? buildings : [];
+    this.homeStyleRef = homeStyle || {};
+    const keep = new Set();
+
+    this.placedBuildingsRef.forEach((b) => {
+      if (!b || !b.uid || !BUILDING_MAP[b.typeId]) return;
+      keep.add(b.uid);
+      const styleKey = b.typeId === 'rumah_utama'
+        ? `${b.typeId}|${this.homeStyleRef.wallColor}|${this.homeStyleRef.roofColor}|${this.homeStyleRef.doorColor}|${this.homeStyleRef.windowStyle}`
+        : b.typeId;
+      let mesh = this.placedBuildingMeshes.get(b.uid);
+      if (!mesh || mesh.userData.styleKey !== styleKey) {
+        if (mesh) this.outdoorGroup.remove(mesh);
+        mesh = createBuildingMesh(b.typeId, this.homeStyleRef, false);
+        mesh.userData.buildingUid = b.uid;
+        mesh.userData.buildingType = b.typeId;
+        mesh.userData.styleKey = styleKey;
+        mesh.traverse((ch) => {
+          ch.userData.buildingUid = b.uid;
+          ch.userData.buildingType = b.typeId;
+        });
+        this.outdoorGroup.add(mesh);
+        this.placedBuildingMeshes.set(b.uid, mesh);
+      }
+      const gy = getTerrainHeight(b.x, b.z);
+      mesh.position.set(b.x, gy, b.z);
+      mesh.rotation.y = b.rot || 0;
+    });
+
+    for (const [uid, mesh] of this.placedBuildingMeshes.entries()) {
+      if (!keep.has(uid)) {
+        this.outdoorGroup.remove(mesh);
+        this.placedBuildingMeshes.delete(uid);
+      }
+    }
+  }
+
+  syncHome(homeState = {}) {
+    this.homeStyleRef = homeState || {};
+    if (this.homeInterior) {
+      this.homeInterior.syncFurniture(homeState.furniture || [], homeState);
+    }
+    if (this.placedBuildingsRef.length > 0) {
+      this.syncPlacedBuildings(this.placedBuildingsRef, this.homeStyleRef);
+    }
+  }
+
+  setCookingActive(flag) {
+    this.isCookingActive = !!flag;
+  }
+
+  enterHome(homeState = {}) {
+    if (this.build.active) this.exitBuildMode();
+    if (!this.isIndoors) {
+      this.savedOutdoorPos.copy(this.peternak.position);
+    }
+    this.isIndoors = true;
+    this.outdoorGroup.visible = false;
+    this.animalBadges.forEach((b) => { b.style.display = 'none'; });
+    this.npcBadges.forEach((b) => { b.style.display = 'none'; });
+    this.selectionRing.visible = false;
+    this.proximityRing.visible = false;
+    this.walkTargetRing.visible = false;
+
+    this.homeInterior.group.visible = true;
+    this.homeInterior.syncFurniture(homeState.furniture || [], homeState);
+    this.homeStyleRef = homeState || {};
+
+    this.player.inWater = false;
+    this.player.swimming = false;
+    this.player.waterDepth = 0;
+    this.player.breath = 100;
+    this.player.sitting = false;
+    this.player.sleeping = false;
+    this.player.walkGoal = null;
+    this.player.walkQueue = [];
+    this.player.velX = 0;
+    this.player.velZ = 0;
+
+    this.peternak.position.set(0, 0, 4.05);
+    this.peternak.rotation.y = Math.PI;
+    this.orbit.overviewMode = false;
+    this.orbit.charFocus = false;
+    this.orbit.goalTheta = 0;
+    this.orbit.goalPhi = 0.84;
+    this.orbit.goalRadius = 11.8;
+
+    this.scene.background.setHex(0x2b241f);
+    this.renderer.setClearColor(0x2b241f, 1);
+    if (this.scene.fog) {
+      this.scene.fog.color.setHex(0x2b241f);
+      this.scene.fog.near = 22;
+      this.scene.fog.far = 48;
+    }
+
+    this.currentRoom = this.homeInterior.getRoomAt(this.peternak.position.x, this.peternak.position.z);
+    this.lastRoomId = this.currentRoom.id;
+    this.lastNearbyKey = '';
+    audio.setIndoorMode(true);
+    audio.play('door_open');
+    if (this.callbacks.onRoomChange) this.callbacks.onRoomChange(this.currentRoom);
+    if (this.callbacks.onIndoorChange) this.callbacks.onIndoorChange(true, this.currentRoom);
+    if (this.callbacks.onWaterStateChange) {
+      this.callbacks.onWaterStateChange({ inWater: false, swimming: false, depth: 0, breath: 100, body: null });
+    }
+  }
+
+  exitHome() {
+    if (this.build.active) this.exitBuildMode();
+    if (!this.isIndoors) return;
+    this.isIndoors = false;
+    this.homeInterior.group.visible = false;
+    this.outdoorGroup.visible = true;
+    this.player.sitting = false;
+    this.player.sleeping = false;
+    this.player.walkGoal = null;
+    this.player.walkQueue = [];
+    this.currentRoom = null;
+    this.lastRoomId = '';
+    this.lastNearbyKey = '';
+
+    const homeB = this.placedBuildingsRef.find((b) => b.typeId === 'rumah_utama');
+    const outX = homeB ? homeB.x + Math.sin(homeB.rot || 0) * 3.8 : this.savedOutdoorPos.x;
+    const outZ = homeB ? homeB.z + Math.cos(homeB.rot || 0) * 3.8 : this.savedOutdoorPos.z;
+    this.peternak.position.set(outX, getTerrainHeight(outX, outZ), outZ);
+    this.peternak.rotation.y = homeB ? (homeB.rot || 0) : 0;
+
+    this.orbit.goalRadius = 15.0;
+    this.orbit.goalPhi = 0.92;
+    audio.setIndoorMode(false);
+    audio.play('door_open');
+    this.syncEnvironment({
+      dayProgress: this.envState.dayProgress,
+      weather: this.envState.weather,
+      season: this.envState.season
+    });
+    if (this.callbacks.onIndoorChange) this.callbacks.onIndoorChange(false, null);
+  }
+
+  sitOnFurniture(furn) {
+    if (!furn) return;
+    this.player.sitting = true;
+    this.player.sleeping = false;
+    this.player.walkGoal = null;
+    this.player.velX = 0;
+    this.player.velZ = 0;
+    this.peternak.position.set(furn.x, 0.08, furn.z);
+    this.peternak.rotation.y = furn.rot || 0;
+    this.player.exprOverride = 'senang';
+    this.player.exprTimer = 3.0;
+    audio.play('click');
+  }
+
+  standUp() {
+    if (this.player.sitting || this.player.sleeping) {
+      this.player.sitting = false;
+      this.player.sleeping = false;
+      this.peternak.position.y = this.isIndoors ? 0 : getTerrainHeight(this.peternak.position.x, this.peternak.position.z);
+    }
+  }
+
+  lieInBed(bed) {
+    if (!bed) return;
+    this.player.sleeping = true;
+    this.player.sitting = false;
+    this.player.walkGoal = null;
+    this.player.velX = 0;
+    this.player.velZ = 0;
+    this.peternak.position.set(bed.x, 0.42, bed.z);
+    this.peternak.rotation.y = (bed.rot || 0) + Math.PI;
+    this.player.exprOverride = 'mengantuk';
+    this.player.exprTimer = 2.6;
+  }
+
+  triggerNpcSpeech(npcId, durationSec = 1.4) {
+    const mesh = this.npcMeshes.get(npcId);
+    if (!mesh) return;
+    mesh.userData.npcSpeakTimer = Math.max(0.5, durationSec);
+  }
+
+  _clearBuildGhost() {
+    if (this.build.ghost) {
+      this.scene.remove(this.build.ghost);
+      this.build.ghost = null;
+    }
+  }
+
+  enterBuildMode(scope = null) {
+    const resolvedScope = scope || (this.isIndoors ? 'indoor' : 'outdoor');
+    if (resolvedScope === 'indoor' && !this.isIndoors) return;
+    if (resolvedScope === 'outdoor' && this.isIndoors) this.exitHome();
+    this.build.active = true;
+    this.build.scope = resolvedScope;
+    this.build.mode = 'place';
+    this.build.selectedUid = null;
+    this.build.typeId = resolvedScope === 'indoor' ? 'kursi_kayu' : 'kandang_ayam';
+    this.build.rot = 0;
+    this.orbit.overviewMode = false;
+    this.orbit.charFocus = false;
+    this.player.walkGoal = null;
+    this.player.velX = 0;
+    this.player.velZ = 0;
+
+    if (resolvedScope === 'indoor') {
+      this.build.x = 0.2;
+      this.build.z = 2.8;
+      this.orbit.goalPhi = 0.72;
+      this.orbit.goalRadius = 13.5;
+    } else {
+      this.build.x = THREE.MathUtils.clamp(this.peternak.position.x + 3.6, -42, 42);
+      this.build.z = THREE.MathUtils.clamp(this.peternak.position.z + 2.6, -42, 42);
+      this.orbit.goalPhi = 0.76;
+      this.orbit.goalRadius = 18.5;
+    }
+    this._rebuildBuildGhost();
+    if (this.callbacks.onBuildSelectionChange) this.callbacks.onBuildSelectionChange(this.getBuildPlacementState());
+  }
+
+  exitBuildMode() {
+    this._clearBuildGhost();
+    this.build.active = false;
+    this.build.selectedUid = null;
+    this.build.typeId = null;
+    this.build.dragging = false;
+    this.orbit.goalRadius = this.isIndoors ? 11.8 : 15.0;
+    this.orbit.goalPhi = this.isIndoors ? 0.84 : 0.92;
+    if (this.callbacks.onBuildSelectionChange) this.callbacks.onBuildSelectionChange(this.getBuildPlacementState());
+  }
+
+  setBuildPreview(typeId) {
+    if (!this.build.active) return;
+    const ok = this.build.scope === 'indoor' ? !!FURNITURE_MAP[typeId] : !!BUILDING_MAP[typeId];
+    if (!ok) return;
+    this.build.mode = 'place';
+    this.build.selectedUid = null;
+    this.build.typeId = typeId;
+    this._rebuildBuildGhost();
+    if (this.callbacks.onBuildSelectionChange) this.callbacks.onBuildSelectionChange(this.getBuildPlacementState());
+  }
+
+  selectBuildObject(uid) {
+    if (!this.build.active) return;
+    const list = this.build.scope === 'indoor' ? (this.homeInterior.furnitureList || []) : this.placedBuildingsRef;
+    const found = list.find((item) => item.uid === uid);
+    if (!found) return;
+    this.build.mode = 'move';
+    this.build.selectedUid = found.uid;
+    this.build.typeId = found.typeId;
+    this.build.x = found.x;
+    this.build.z = found.z;
+    this.build.rot = found.rot || 0;
+    this._rebuildBuildGhost();
+    audio.play('click');
+    if (this.callbacks.onBuildSelectionChange) this.callbacks.onBuildSelectionChange(this.getBuildPlacementState());
+  }
+
+  nudgeBuildObject(dx, dz) {
+    if (!this.build.active || !this.build.typeId) return;
+    const limit = this.build.scope === 'indoor' ? 5.9 : 44;
+    this.build.x = THREE.MathUtils.clamp(this.build.x + dx, -limit, limit);
+    this.build.z = THREE.MathUtils.clamp(this.build.z + dz, -limit, limit);
+    this._updateBuildGhost();
+    if (this.callbacks.onBuildSelectionChange) this.callbacks.onBuildSelectionChange(this.getBuildPlacementState());
+  }
+
+  rotateBuildObject(deltaRad = Math.PI / 4) {
+    if (!this.build.active || !this.build.typeId) return;
+    this.build.rot = (this.build.rot + deltaRad) % (Math.PI * 2);
+    this._updateBuildGhost();
+    audio.play('build_rotate');
+    if (this.callbacks.onBuildSelectionChange) this.callbacks.onBuildSelectionChange(this.getBuildPlacementState());
+  }
+
+  _dragBuildGhostToScreen(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const targetPlane = this.build.scope === 'indoor' ? this.homeInterior.floorMesh : this.groundPlane;
+    if (!targetPlane) return;
+    const hits = this.raycaster.intersectObject(targetPlane, false);
+    if (hits.length > 0) {
+      const pt = hits[0].point;
+      const limit = this.build.scope === 'indoor' ? 5.9 : 44;
+      this.build.x = THREE.MathUtils.clamp(Math.round(pt.x * 2) / 2, -limit, limit);
+      this.build.z = THREE.MathUtils.clamp(Math.round(pt.z * 2) / 2, -limit, limit);
+      this._updateBuildGhost();
+      if (this.callbacks.onBuildSelectionChange) this.callbacks.onBuildSelectionChange(this.getBuildPlacementState());
+    }
+  }
+
+  _rebuildBuildGhost() {
+    this._clearBuildGhost();
+    if (!this.build.typeId) return;
+    const mesh = this.build.scope === 'indoor'
+      ? createFurnitureMesh(this.build.typeId, this.homeStyleRef, true)
+      : createBuildingMesh(this.build.typeId, this.homeStyleRef, true);
+    this.build.ghost = mesh;
+    this.scene.add(mesh);
+    this._updateBuildGhost();
+  }
+
+  validateBuildPlacement(x, z, typeId, ignoreUid = null) {
+    if (this.build.scope === 'indoor') {
+      const def = FURNITURE_MAP[typeId];
+      if (!def) return false;
+      const hw = (def.w || 1) * 0.45;
+      const hd = (def.d || 1) * 0.45;
+      if (x - hw < HOME_BOUNDS.minX + 0.1 || x + hw > HOME_BOUNDS.maxX - 0.1) return false;
+      if (z - hd < HOME_BOUNDS.minZ + 0.1 || z + hd > HOME_BOUNDS.maxZ - 0.1) return false;
+      if (Math.hypot(x - HOME_DOOR_POS.x, z - HOME_DOOR_POS.z) < 1.35) return false;
+      if (def.interact !== 'decor') {
+        for (const f of (this.homeInterior.furnitureList || [])) {
+          if (f.uid === ignoreUid) continue;
+          const oDef = FURNITURE_MAP[f.typeId];
+          if (!oDef || oDef.interact === 'decor') continue;
+          if (Math.hypot(x - f.x, z - f.z) < Math.max(def.w, oDef.w) * 0.55) return false;
+        }
+      }
+      return true;
+    }
+
+    const def = BUILDING_MAP[typeId];
+    if (!def) return false;
+    const r = def.radius || 2.0;
+    if (Math.abs(x) > 45 || Math.abs(z) > 45) return false;
+    if (isNearWater(x, z, r * 0.5 + 1.0)) return false;
+    if (inPenRect(x, z, r * 0.45)) return false;
+    for (const o of this.coreObstacles) {
+      if (Math.hypot(x - o.x, z - o.z) < o.r + r * 0.72) return false;
+    }
+    for (const fp of FARM_PLOTS) {
+      if (Math.hypot(x - fp.x, z - fp.z) < 1.55 + r * 0.55) return false;
+    }
+    for (const b of this.placedBuildingsRef) {
+      if (b.uid === ignoreUid) continue;
+      const oDef = BUILDING_MAP[b.typeId];
+      if (Math.hypot(x - b.x, z - b.z) < ((oDef?.radius || 1.8) + r) * 0.68) return false;
+    }
+    return true;
+  }
+
+  _updateBuildGhost() {
+    if (!this.build.ghost) return;
+    const y = this.build.scope === 'indoor' ? 0.03 : getTerrainHeight(this.build.x, this.build.z) + 0.03;
+    this.build.ghost.position.set(this.build.x, y, this.build.z);
+    this.build.ghost.rotation.y = this.build.rot;
+    this.build.valid = this.validateBuildPlacement(this.build.x, this.build.z, this.build.typeId, this.build.selectedUid);
+    setGhostState(this.build.ghost, this.build.valid);
+  }
+
+  getBuildPlacementState() {
+    return {
+      active: this.build.active,
+      scope: this.build.scope,
+      mode: this.build.mode,
+      typeId: this.build.typeId,
+      selectedUid: this.build.selectedUid,
+      x: +this.build.x.toFixed(2),
+      z: +this.build.z.toFixed(2),
+      rot: +this.build.rot.toFixed(3),
+      valid: this.build.valid
+    };
+  }
+
   getDebugStats() {
     return {
       player: {
@@ -2156,7 +2642,7 @@ export class FarmScene {
       expression: this.player.exprOverride || this._charConfig.expression || 'senang',
       npcCount: this.npcMeshes.size,
       storyMarkersCount: this.storyMarkers.size,
-      zone: this.lastZoneName,
+      zone: this.isIndoors ? (this.currentRoom?.name || 'Rumah Utama') : this.lastZoneName,
       region: this.lastRegionId,
       weather: this.envState.weather,
       plotCount: this.plotsStateRef.length,
@@ -2164,13 +2650,25 @@ export class FarmScene {
       targetFps: this.settings.targetFps,
       animalCount: this.animalsStateRef.length,
       species: [...new Set(this.animalsStateRef.map((a) => a.species))],
-      chunks: this.chunks.getStats()
+      chunks: this.chunks.getStats(),
+      buildMode: this.build.active,
+      buildScope: this.build.scope,
+      isIndoors: this.isIndoors,
+      currentRoom: this.currentRoom?.id || null,
+      placedBuildingsCount: this.placedBuildingsRef.length,
+      waterState: {
+        inWater: this.player.inWater,
+        swimming: this.player.swimming,
+        depth: +this.player.waterDepth.toFixed(2),
+        breath: Math.round(this.player.breath),
+        body: this.player.waterBody
+      }
     };
   }
 
   _getSurfaceAt(x, z) {
-    // Footbridge across stream
-    if (Math.abs(x - 13.8) < 2.2 && Math.abs(z + 0.8) < 1.3) return 'wood';
+    if (this.isIndoors) return 'wood';
+    if (getBridgeAt(x, z)) return 'wood';
     // Dirt walkways & chicken coop patch
     if (Math.abs(z + 0.8) < 1.3 && x > -11 && x < 12) return 'dirt';
     if (Math.abs(x + 0.6) < 1.4 && z > -9.6 && z < -0.2) return 'dirt';
@@ -2212,7 +2710,8 @@ export class FarmScene {
     let wantVx = 0;
     let wantVz = 0;
 
-    if (!this.orbit.overviewMode && !this.orbit.charFocus && inputLen > 0.06) {
+    if (!this.orbit.overviewMode && !this.orbit.charFocus && !this.build.active && inputLen > 0.06) {
+      this.standUp();
       const clampLen = Math.min(1, inputLen);
       const nx = ix / inputLen;
       const ny = iy / inputLen;
@@ -2223,7 +2722,7 @@ export class FarmScene {
       this.player.walkGoal = null;
       this.player.walkQueue = [];
       this.walkTargetRing.visible = false;
-    } else if (!this.orbit.overviewMode && !this.orbit.charFocus && this.player.walkGoal) {
+    } else if (!this.orbit.overviewMode && !this.orbit.charFocus && !this.build.active && this.player.walkGoal) {
       const dx = this.player.walkGoal.x - this.peternak.position.x;
       const dz = this.player.walkGoal.z - this.peternak.position.z;
       const dist = Math.hypot(dx, dz);
@@ -2239,23 +2738,138 @@ export class FarmScene {
       }
     }
 
-    // Smooth slope-aware velocity damping & climbable hill height tracking
+    // Smooth slope-aware velocity damping & climbable hill/bridge/water height tracking
     const prevX = this.peternak.position.x;
     const prevZ = this.peternak.position.z;
     const wantLen = Math.hypot(wantVx, wantVz);
-    const slope = wantLen > 0.2 ? getTerrainSlope(prevX, prevZ, wantVx / wantLen, wantVz / wantLen) : 0;
-    const slopeMult = THREE.MathUtils.clamp(1 - slope * 0.32, 0.74, 1.08);
+    const slope = (!this.isIndoors && wantLen > 0.2) ? getTerrainSlope(prevX, prevZ, wantVx / wantLen, wantVz / wantLen) : 0;
+    const waterSlow = (!this.isIndoors && this.player.inWater) ? (this.player.waterDepth > 0.25 ? 0.72 : 0.88) : 1.0;
+    const slopeMult = THREE.MathUtils.clamp(1 - slope * 0.32, 0.74, 1.08) * waterSlow;
     this.player.velX = damp(this.player.velX, wantVx * slopeMult, 8.5, dt);
     this.player.velZ = damp(this.player.velZ, wantVz * slopeMult, 8.5, dt);
-    this.peternak.position.x += this.player.velX * dt;
-    this.peternak.position.z += this.player.velZ * dt;
-    this._resolveObstacles(this.peternak.position, prevX, prevZ);
+    if (!this.player.sitting && !this.player.sleeping && !this.player.drowning) {
+      this.peternak.position.x += this.player.velX * dt;
+      this.peternak.position.z += this.player.velZ * dt;
+    }
 
-    const groundY = getTerrainHeight(this.peternak.position.x, this.peternak.position.z);
-    this.peternak.position.y = damp(this.peternak.position.y, groundY, 16, dt);
-    if (this.peternak.position.y >= 1.4 && !this.player.climbedNotified) {
+    // Fisika air sungai panjang, Danau Biru, Laut Pelabuhan, arus, berenang & batas napas
+    let groundY = this.isIndoors ? 0 : getTerrainHeight(this.peternak.position.x, this.peternak.position.z);
+    if (!this.isIndoors) {
+      const wBefore = getWaterInfo(this.peternak.position.x, this.peternak.position.z);
+      if (wBefore.onBridge) {
+        groundY = Math.max(groundY, wBefore.deckY);
+        this.player.inWater = false;
+        this.player.swimming = false;
+        this.player.waterDepth = 0;
+        this.player.waterBody = null;
+        this.player.breath = Math.min(100, this.player.breath + 30 * dt);
+      } else if (wBefore.inWater) {
+        if (!this.player.inWater) {
+          audio.play('water_splash', { volume: 0.72 });
+          this.spawnParticles('water', new THREE.Vector3(this.peternak.position.x, wBefore.waterY + 0.15, this.peternak.position.z));
+        }
+        // Arus sungai membawa Peternak perlahan ke hilir
+        if (Math.hypot(wBefore.flowX, wBefore.flowZ) > 0.01 && !this.player.drowning) {
+          this.peternak.position.x += wBefore.flowX * dt;
+          this.peternak.position.z += wBefore.flowZ * dt;
+        }
+        const wNow = getWaterInfo(this.peternak.position.x, this.peternak.position.z);
+        this.player.inWater = wNow.inWater;
+        this.player.waterDepth = wNow.depth;
+        this.player.waterBody = wNow.body;
+        this.player.swimming = wNow.depth > 0.48;
+        const bob = this.player.swimming ? Math.sin(this.elapsed * 3.8) * 0.06 : 0;
+        const targetWaterY = this.player.swimming ? wNow.waterY - 0.56 + bob : groundY;
+        groundY = Math.max(groundY, targetWaterY);
+
+        if (this.player.swimming && Math.hypot(this.player.velX, this.player.velZ) > 0.4) {
+          this.player.swimSfxTimer -= dt;
+          if (this.player.swimSfxTimer <= 0) {
+            this.player.swimSfxTimer = 0.65;
+            audio.play('water_swim', { volume: 0.48 });
+            this.spawnParticles('water', new THREE.Vector3(this.peternak.position.x, wNow.waterY + 0.08, this.peternak.position.z));
+          }
+        }
+
+        if (wNow.depth > 0.62) {
+          this.player.breath = Math.max(0, this.player.breath - 11.5 * dt);
+          if (this.player.breath < 65) {
+            this.player.bubbleSfxTimer -= dt;
+            if (this.player.bubbleSfxTimer <= 0) {
+              this.player.bubbleSfxTimer = 1.55;
+              audio.play('water_bubbles', { volume: 0.55 });
+              this.spawnParticles('water', new THREE.Vector3(this.peternak.position.x, wNow.waterY + 0.14, this.peternak.position.z));
+            }
+          }
+          if (this.player.breath <= 0 && !this.player.drowning) {
+            this.player.drowning = true;
+            this.player.drownTimer = 0.85;
+            audio.play('water_splash', { volume: 0.85 });
+          }
+        } else {
+          this.player.breath = Math.min(100, this.player.breath + 26 * dt);
+        }
+
+        if (this.player.drowning) {
+          this.player.drownTimer -= dt;
+          groundY = wNow.waterY - 1.15;
+          if (this.player.drownTimer <= 0) {
+            this.player.drowning = false;
+            this.player.inWater = false;
+            this.player.swimming = false;
+            this.player.waterDepth = 0;
+            this.player.breath = 100;
+            this.peternak.position.set(wNow.bankX, getTerrainHeight(wNow.bankX, wNow.bankZ), wNow.bankZ);
+            groundY = this.peternak.position.y;
+            this.player.velX = 0;
+            this.player.velZ = 0;
+            this.player.walkGoal = null;
+            if (this.callbacks.onWaterRescue) this.callbacks.onWaterRescue(wNow.body);
+          }
+        }
+      } else {
+        this.player.inWater = false;
+        this.player.swimming = false;
+        this.player.waterDepth = 0;
+        this.player.waterBody = null;
+        this.player.drowning = false;
+        this.player.breath = Math.min(100, this.player.breath + 32 * dt);
+      }
+      audio.setWaterProximity(wBefore.distToWater);
+    }
+
+    this._resolveObstacles(this.peternak.position, prevX, prevZ);
+    if (!this.isIndoors && !this.player.inWater && !this.player.sitting && !this.player.sleeping) {
+      const wb = getWaterInfo(this.peternak.position.x, this.peternak.position.z);
+      groundY = wb.onBridge ? wb.deckY : getTerrainHeight(this.peternak.position.x, this.peternak.position.z);
+    }
+
+    if (this.player.sitting) {
+      this.peternak.position.y = damp(this.peternak.position.y, 0.08, 12, dt);
+    } else if (this.player.sleeping) {
+      this.peternak.position.y = damp(this.peternak.position.y, 0.42, 12, dt);
+    } else {
+      this.peternak.position.y = damp(this.peternak.position.y, groundY, 16, dt);
+    }
+
+    if (!this.isIndoors && this.peternak.position.y >= 1.4 && !this.player.climbedNotified) {
       this.player.climbedNotified = true;
       if (this.callbacks.onHillClimbed) this.callbacks.onHillClimbed();
+    }
+
+    // Emit water HUD update only when changed
+    const wKey = `${this.player.inWater ? 1 : 0}:${this.player.swimming ? 1 : 0}:${Math.round(this.player.breath)}:${this.player.waterBody || ''}`;
+    if (wKey !== this._lastWaterKey) {
+      this._lastWaterKey = wKey;
+      if (this.callbacks.onWaterStateChange) {
+        this.callbacks.onWaterStateChange({
+          inWater: this.player.inWater,
+          swimming: this.player.swimming,
+          depth: this.player.waterDepth,
+          breath: Math.round(this.player.breath),
+          body: this.player.waterBody
+        });
+      }
     }
 
     // Real jump physics with gravity & landing squash feedback
@@ -2272,7 +2886,7 @@ export class FarmScene {
     }
 
     const curSpeed = Math.hypot(this.player.velX, this.player.velZ);
-    if (curSpeed > 0.25 && !this.orbit.charFocus) {
+    if (curSpeed > 0.25 && !this.orbit.charFocus && !this.player.sitting && !this.player.sleeping) {
       const targetAngle = Math.atan2(this.player.velX, this.player.velZ);
       this.peternak.rotation.y = dampAngle(this.peternak.rotation.y, targetAngle, 10.5, dt);
     }
@@ -2281,17 +2895,17 @@ export class FarmScene {
     const ppx = this.peternak.position.x;
     const ppy = this.peternak.position.y;
     const ppz = this.peternak.position.z;
-    if (this.player.justLanded) {
+    if (this.player.justLanded && !this.player.swimming) {
       audio.playFootstep(this._getSurfaceAt(ppx, ppz), true);
-      this.emitSound(ppx, ppz, 0.85);
+      if (!this.isIndoors) this.emitSound(ppx, ppz, 0.85);
     }
-    if (!this.orbit.overviewMode && !this.player.airborne && curSpeed > 0.35) {
+    if (!this.orbit.overviewMode && !this.player.airborne && !this.player.swimming && !this.player.sitting && !this.player.sleeping && curSpeed > 0.35) {
       this.player.stepDist = (this.player.stepDist || 0) + curSpeed * dt;
       const stepStride = this.player.running && curSpeed > 4.2 ? 1.75 : this.player.crouching ? 1.1 : 1.35;
       if (this.player.stepDist >= stepStride) {
         this.player.stepDist -= stepStride;
         audio.playFootstep(this._getSurfaceAt(ppx, ppz), this.player.running && curSpeed > 4.2);
-        if (this.player.running && curSpeed > 5.0 && Math.random() < 0.35) {
+        if (!this.isIndoors && this.player.running && curSpeed > 5.0 && Math.random() < 0.35) {
           this.emitSound(ppx, ppz, 0.65);
         }
       }
@@ -2299,13 +2913,8 @@ export class FarmScene {
       this.player.stepDist = 0.7;
     }
 
-    // Spatial audio listener & stream/pond proximity ambience
+    // Spatial audio listener
     audio.setListener(ppx, ppz, this.orbit.theta);
-    const streamZ = THREE.MathUtils.clamp(ppz, -14, 14);
-    const dStream = Math.hypot(ppx - 13.8, ppz - streamZ);
-    const dKerbauPond = Math.hypot(ppx - 8.8, ppz + 2.5);
-    const dBebekPond = Math.hypot(ppx - 9.9, ppz + 9.7);
-    audio.setWaterProximity(Math.min(dStream, dKerbauPond, dBebekPond));
 
     if (this.player.actionTimer > 0) {
       this.player.actionTimer -= dt;
@@ -2319,15 +2928,19 @@ export class FarmScene {
     const anyPoisoned = this.animalsStateRef.some((a) => a.status === 'poisoned');
     const activeExpr = this.player.exprOverride
       ? this.player.exprOverride
-      : this.player.airborne
-        ? 'semangat'
-        : this.player.crouching
-          ? 'fokus'
-          : anyPoisoned
-            ? 'cemas'
-            : ((hourNow >= 21 || hourNow < 5) && curSpeed < 0.25)
+      : this.player.drowning
+        ? 'kaget'
+        : this.player.airborne
+          ? 'semangat'
+          : this.player.crouching
+            ? 'fokus'
+            : this.player.sleeping
               ? 'mengantuk'
-              : (this._charConfig.expression || 'senang');
+              : anyPoisoned
+                ? 'cemas'
+                : ((hourNow >= 21 || hourNow < 5) && curSpeed < 0.25)
+                  ? 'mengantuk'
+                  : (this._charConfig.expression || 'senang');
 
     updateCharacterAnimation(
       this.peternak,
@@ -2335,6 +2948,9 @@ export class FarmScene {
         speedRatio: Math.min(1, curSpeed / Math.max(0.1, activeSpeed)),
         running: this.player.running && curSpeed > 1.0,
         crouching: this.player.crouching,
+        swimming: this.player.swimming,
+        sitting: this.player.sitting,
+        sleeping: this.player.sleeping,
         slope,
         airborne: this.player.airborne,
         jumpY: this.player.jumpY,
@@ -2357,9 +2973,15 @@ export class FarmScene {
         : o.goalPhi;
     o.phi = damp(o.phi, dynamicPhi, 7.5, dt);
 
-    const focusX = o.overviewMode ? 0.5 : ppx + (o.charFocus ? 0 : this.player.velX * 0.24);
-    const focusZ = o.overviewMode ? 0.0 : ppz + (o.charFocus ? 0 : this.player.velZ * 0.24);
-    const focusY = o.overviewMode ? 1.1 : o.charFocus ? ppy + 0.52 - (this.player.crouching ? 0.22 : 0) : ppy + 1.2 - (this.player.crouching ? 0.2 : 0) + this.player.jumpY * 0.25;
+    const focusX = this.build.active
+      ? (this.build.scope === 'indoor' ? 0 : this.build.x)
+      : o.overviewMode ? 0.5 : ppx + (o.charFocus ? 0 : this.player.velX * 0.24);
+    const focusZ = this.build.active
+      ? (this.build.scope === 'indoor' ? 0.5 : this.build.z)
+      : o.overviewMode ? 0.0 : ppz + (o.charFocus ? 0 : this.player.velZ * 0.24);
+    const focusY = this.build.active
+      ? (this.build.scope === 'indoor' ? 0.6 : getTerrainHeight(this.build.x, this.build.z) + 0.8)
+      : o.overviewMode ? 1.1 : o.charFocus ? ppy + 0.52 - (this.player.crouching ? 0.22 : 0) : ppy + 1.2 - (this.player.crouching ? 0.2 : 0) + this.player.jumpY * 0.25;
     o.target.x = damp(o.target.x, focusX, o.overviewMode ? 3.5 : 6.8, dt);
     o.target.y = damp(o.target.y, focusY, 6.5, dt);
     o.target.z = damp(o.target.z, focusZ, o.overviewMode ? 3.5 : 6.8, dt);
@@ -2368,6 +2990,34 @@ export class FarmScene {
     // Gently move directional sunlight shadow box with Peternak following dynamic sun arc
     this.sun.position.set(ppx + (this._sunOffsetX ?? 16), ppy + (this._sunOffsetY ?? 26), ppz + 14);
     this.sun.target.position.set(ppx, ppy, ppz);
+
+    // Branch khusus interior rumah (ringan: lewati rumput/hewan/NPC/chunk luar)
+    if (this.isIndoors) {
+      this.homeInterior.update(dt, this.elapsed, this.isCookingActive);
+      const room = this.homeInterior.getRoomAt(ppx, ppz);
+      if (room && room.id !== this.lastRoomId) {
+        this.lastRoomId = room.id;
+        this.currentRoom = room;
+        if (this.callbacks.onRoomChange) this.callbacks.onRoomChange(room);
+      }
+      const nearbyIndoor = this.build.active ? null : this.homeInterior.getNearbyInteractable(ppx, ppz);
+      if (nearbyIndoor) {
+        this.proximityRing.visible = true;
+        const rx = nearbyIndoor.type === 'exit_door' ? HOME_DOOR_POS.x : nearbyIndoor.data.x;
+        const rz = nearbyIndoor.type === 'exit_door' ? HOME_DOOR_POS.z : nearbyIndoor.data.z;
+        this.proximityRing.position.set(rx, 0.04, rz);
+        const s = 1.1 + Math.sin(this.elapsed * 4.5) * 0.08;
+        this.proximityRing.scale.set(s, s, 1);
+      } else {
+        this.proximityRing.visible = false;
+      }
+      const iKey = nearbyIndoor ? `${nearbyIndoor.type}:${nearbyIndoor.id}` : '';
+      if (iKey !== this.lastNearbyKey) {
+        this.lastNearbyKey = iKey;
+        if (this.callbacks.onProximityChange) this.callbacks.onProximityChange(nearbyIndoor);
+      }
+      return;
+    }
 
     if (this.workshopWheel && this.isCraftingActive) {
       this.workshopWheel.rotation.x += dt * 2.4;
@@ -2419,11 +3069,10 @@ export class FarmScene {
       if (c.position.x > 34) c.position.x = -34;
     });
 
-    // Animated stream flow ripples
-    this.streamRipples.forEach((r) => {
-      r.position.z += r.userData.speed * dt;
-      if (r.position.z > 13.5) r.position.z = -12.5;
-    });
+    // Animasi aliran sungai panjang (UV scroll + busa mengalir)
+    if (this.riverSys) {
+      animateLongRiver(this.riverSys, dt);
+    }
 
     // Wind-swaying & player-reactive instanced grass blades
     if (this.grassMesh && this.grassMesh.visible && this.grassData.length > 0) {
@@ -2647,6 +3296,10 @@ export class FarmScene {
         u.npcActionTimer -= dt;
         if (u.npcActionTimer <= 0) u.npcAction = null;
       }
+      if (u.npcSpeakTimer > 0) {
+        u.npcSpeakTimer -= dt;
+        if (u.npcSpeakTimer < 0) u.npcSpeakTimer = 0;
+      }
 
       let activeAction = u.npcAction || u.npcActivity || 'idle';
       let activeExpr = u.npcExpr || u.npcMeta?.appearance?.expression || 'senang';
@@ -2667,7 +3320,8 @@ export class FarmScene {
           jumpY: 0,
           action: speedRatio > 0.1 ? 'none' : activeAction,
           justLanded: false,
-          expression: activeExpr
+          expression: activeExpr,
+          speaking: (u.npcSpeakTimer || 0) > 0
         },
         dt,
         this.elapsed
@@ -2715,9 +3369,21 @@ export class FarmScene {
       }
     });
 
-    // 5. Proximity detection (closest among NPC, animal, story marker, farm plot, or world station)
+    // 5. Proximity detection (closest among NPC, animal, story marker, building, farm plot, or world station)
     let nearby = null;
-    if (!this.orbit.overviewMode) {
+    if (!this.orbit.overviewMode && !this.build.active) {
+      let closestBuilding = null;
+      let closestBuildingDist = Infinity;
+      for (const b of this.placedBuildingsRef) {
+        const def = BUILDING_MAP[b.typeId];
+        if (!def || (!def.enterable && !def.cookable && !def.storage)) continue;
+        const d = Math.hypot(b.x - ppx, b.z - ppz);
+        const reach = (def.radius || 2.0) + 2.4;
+        if (d < reach && d < closestBuildingDist) {
+          closestBuildingDist = d;
+          closestBuilding = { type: 'building', id: b.uid, data: { ...b, def }, pos: { x: b.x, z: b.z }, distance: d };
+        }
+      }
       let closestPlot = null;
       let closestPlotDist = 2.15;
       for (const fp of FARM_PLOTS) {
@@ -2732,7 +3398,7 @@ export class FarmScene {
       }
       const rawStation = this.chunks.getNearbyStation(ppx, ppz);
       const stationCandidate = rawStation ? { type: 'station', id: rawStation.id, data: rawStation, distance: rawStation.distance } : null;
-      const candidates = [closestNpc, closestAnimal, closestStory, closestPlot, stationCandidate].filter(Boolean);
+      const candidates = [closestNpc, closestAnimal, closestStory, closestBuilding, closestPlot, stationCandidate].filter(Boolean);
       candidates.sort((a, b) => a.distance - b.distance);
       if (candidates.length > 0) {
         const winner = candidates[0];
@@ -2749,6 +3415,10 @@ export class FarmScene {
         } else if (winner.type === 'story') {
           this.proximityRing.position.set(winner.data.x, getTerrainHeight(winner.data.x, winner.data.z) + 0.05, winner.data.z);
           const s = 1.2 + Math.sin(this.elapsed * 4.4) * 0.09;
+          this.proximityRing.scale.set(s, s, 1);
+        } else if (winner.type === 'building') {
+          this.proximityRing.position.set(winner.pos.x, getTerrainHeight(winner.pos.x, winner.pos.z) + 0.06, winner.pos.z);
+          const s = ((winner.data.def?.radius || 2.0) + 0.3) * (1.0 + Math.sin(this.elapsed * 4.2) * 0.05);
           this.proximityRing.scale.set(s, s, 1);
         } else if (winner.type === 'plot') {
           this.proximityRing.position.set(winner.pos.x, getTerrainHeight(winner.pos.x, winner.pos.z) + 0.05, winner.pos.z);

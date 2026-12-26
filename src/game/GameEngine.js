@@ -25,9 +25,14 @@ import {
   LETTER_MAP,
   STORY_MAP,
   PROBLEM_SCENARIOS,
-  PROBLEM_MAP
+  PROBLEM_MAP,
+  COOKING_RECIPES,
+  COOKING_MAP,
+  MARKET_GROCERIES
 } from '../data/content.js';
 import { DEFAULT_CHARACTER } from '../scene/CharacterModel.js';
+import { DEFAULT_HOME_FURNITURE } from '../scene/HomeInterior.js';
+import { DESIGN_THEMES, BUILDING_MAP, FURNITURE_MAP } from '../scene/BuildingModels.js';
 import { audio, DEFAULT_AUDIO_SETTINGS } from './AudioManager.js';
 
 const STORAGE_KEY = 'lestari_ternak_3d_v1';
@@ -148,15 +153,46 @@ function defaultLiteracy() {
   };
 }
 
+function defaultFarmLayout() {
+  return {
+    buildings: [
+      { uid: 'bld_home_starter', typeId: 'rumah_utama', x: -10.5, z: -13.2, rot: 0 }
+    ],
+    undoStack: [],
+    redoStack: []
+  };
+}
+
+function defaultHomeState() {
+  return {
+    theme: 'country_house',
+    wallColor: '#f3ead8',
+    floorStyle: 'wood_warm',
+    roofColor: '#b5543c',
+    doorColor: '#6f451f',
+    windowStyle: 'warm',
+    rugColor: '#c97a16',
+    lampWarmth: 'warm',
+    furniture: DEFAULT_HOME_FURNITURE.map((f) => ({ ...f })),
+    undoStack: [],
+    redoStack: []
+  };
+}
+
+function cloneList(arr) {
+  return (Array.isArray(arr) ? arr : []).map((x) => ({ ...x }));
+}
+
 function makeInitialState() {
   return {
-    schemaVersion: 5,
+    schemaVersion: 6,
     started: false,
     level: 1,
     xp: 0,
-    coins: 95,
+    coins: 120,
     day: 1,
     dayProgress: 0.1, // Mulai sekitar pukul 08:24 pagi yang cerah
+    playerEnergy: 100,
     character: { ...DEFAULT_CHARACTER },
     settings: {
       quality: 'medium', // low | medium | high
@@ -178,6 +214,10 @@ function makeInitialState() {
     })),
     plots: makeStarterPlots(),
     craftingQueue: [],
+    cookingQueue: [],
+    homeStorage: {},
+    farmLayout: defaultFarmLayout(),
+    home: defaultHomeState(),
     upgrades: defaultUpgrades(),
     world: defaultWorld(),
     social: defaultSocial(),
@@ -197,9 +237,9 @@ function makeInitialState() {
       benih_wortel: 2,
       benih_jagung: 1,
       benih_rumput: 1,
-      susu_murni: 1,
+      susu_murni: 2,
       telur_segar: 2,
-      gandum: 1,
+      gandum: 2,
       // Hazardous items included sparingly so players learn to READ labels carefully!
       jagung_berjamur: 1,
       rumput_pestisida: 1,
@@ -218,7 +258,7 @@ function makeInitialState() {
       {
         day: 1,
         type: 'info',
-        text: 'Selamat datang, Peternak! Rawat seluruh ternak, kelola lahan & Rumah Olah, temukan kosakata, surat warga, serta cerita desa di 9 wilayah Nusantara.'
+        text: 'Selamat datang, Peternak! Rawat ternak, bangun & hias rumahmu, masak resep hangat, jelajahi sungai panjang, dan kumpulkan kosakata serta cerita desa Nusantara.'
       }
     ],
     missions: {
@@ -323,7 +363,56 @@ export class GameEngine {
         parsed.schemaVersion = 5;
       }
 
+      if (!parsed.schemaVersion || parsed.schemaVersion < 6) {
+        if (parsed.playerEnergy === undefined || parsed.playerEnergy === null) parsed.playerEnergy = 100;
+        if (!parsed.homeStorage || typeof parsed.homeStorage !== 'object') parsed.homeStorage = {};
+        if (!Array.isArray(parsed.cookingQueue)) parsed.cookingQueue = [];
+        if (!parsed.farmLayout || !Array.isArray(parsed.farmLayout.buildings) || parsed.farmLayout.buildings.length === 0) {
+          parsed.farmLayout = defaultFarmLayout();
+        }
+        if (!parsed.home || !Array.isArray(parsed.home.furniture) || parsed.home.furniture.length === 0) {
+          parsed.home = defaultHomeState();
+        }
+        parsed.schemaVersion = 6;
+      }
+
       // Defensive hydration
+      parsed.playerEnergy = clamp(parsed.playerEnergy ?? 100, 0, 100);
+      parsed.homeStorage = parsed.homeStorage && typeof parsed.homeStorage === 'object' ? { ...parsed.homeStorage } : {};
+      parsed.cookingQueue = Array.isArray(parsed.cookingQueue) ? parsed.cookingQueue : [];
+      const baseLayout = defaultFarmLayout();
+      parsed.farmLayout = {
+        buildings: Array.isArray(parsed.farmLayout?.buildings) && parsed.farmLayout.buildings.length > 0
+          ? parsed.farmLayout.buildings.filter((b) => b && b.typeId && BUILDING_MAP[b.typeId]).map((b) => ({
+              uid: String(b.uid || `bld_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`),
+              typeId: b.typeId,
+              x: Number(b.x) || 0,
+              z: Number(b.z) || 0,
+              rot: Number(b.rot) || 0
+            }))
+          : baseLayout.buildings,
+        undoStack: Array.isArray(parsed.farmLayout?.undoStack) ? parsed.farmLayout.undoStack.slice(-20) : [],
+        redoStack: Array.isArray(parsed.farmLayout?.redoStack) ? parsed.farmLayout.redoStack.slice(-20) : []
+      };
+      if (!parsed.farmLayout.buildings.some((b) => b.typeId === 'rumah_utama')) {
+        parsed.farmLayout.buildings.unshift({ ...baseLayout.buildings[0] });
+      }
+      const baseHome = defaultHomeState();
+      parsed.home = {
+        ...baseHome,
+        ...(parsed.home || {}),
+        furniture: Array.isArray(parsed.home?.furniture) && parsed.home.furniture.length > 0
+          ? parsed.home.furniture.filter((f) => f && f.typeId && FURNITURE_MAP[f.typeId]).map((f) => ({
+              uid: String(f.uid || `furn_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`),
+              typeId: f.typeId,
+              x: Number(f.x) || 0,
+              z: Number(f.z) || 0,
+              rot: Number(f.rot) || 0
+            }))
+          : baseHome.furniture,
+        undoStack: Array.isArray(parsed.home?.undoStack) ? parsed.home.undoStack.slice(-20) : [],
+        redoStack: Array.isArray(parsed.home?.redoStack) ? parsed.home.redoStack.slice(-20) : []
+      };
       parsed.plots = Array.isArray(parsed.plots) && parsed.plots.length === 6 ? parsed.plots : makeStarterPlots();
       parsed.craftingQueue = Array.isArray(parsed.craftingQueue) ? parsed.craftingQueue : [];
       parsed.upgrades = { ...defaultUpgrades(), ...(parsed.upgrades || {}) };
@@ -512,10 +601,26 @@ export class GameEngine {
       }
     });
 
+    // --- Fase 7: Antrean Memasak (tetap berjalan saat modal Dapur/Tas dibuka) ---
+    (this.state.cookingQueue || []).forEach((job) => {
+      if (job.ready) return;
+      job.progress = Math.min(job.duration, job.progress + dt);
+      craftProgressed = true;
+      if (job.progress >= job.duration) {
+        job.ready = true;
+        audio.play('cook_done');
+        this.logJournal(`${job.name} matang dan siap disajikan di dapur!`, 'good');
+        if (this.callbacks.onCookReady) this.callbacks.onCookReady(job);
+      }
+    });
+
     if (this.modalOpen) {
       if (craftProgressed) this._emit();
       return;
     }
+
+    // Energi Peternak berkurang sangat perlahan agar santai & tidak memaksa tidur
+    this.state.playerEnergy = clamp((this.state.playerEnergy ?? 100) - 0.045 * dt, 10, 100);
 
     // --- Waktu, Musim, & Cuaca ---
     const wState = this.state.world;
@@ -1790,5 +1895,375 @@ export class GameEngine {
       return `${harvest.name} siap dipanen hasilnya! Ketuk untuk mengumpulkan koin dan XP.`;
     }
     return `Jelajahi kosakata, surat, dan cerita desa menuju ${this.getNextLevelInfo()?.title || 'Maestro Peternak Nusantara'}!`;
+  }
+
+  // ===== FASE 7: BUILDING, FREE PLACEMENT, HOME LIVING, COOKING, STORAGE & SLEEP =====
+
+  _ensureFarmLayout() {
+    if (!this.state.farmLayout) this.state.farmLayout = defaultFarmLayout();
+    if (!Array.isArray(this.state.farmLayout.buildings)) this.state.farmLayout.buildings = defaultFarmLayout().buildings;
+    if (!Array.isArray(this.state.farmLayout.undoStack)) this.state.farmLayout.undoStack = [];
+    if (!Array.isArray(this.state.farmLayout.redoStack)) this.state.farmLayout.redoStack = [];
+    return this.state.farmLayout;
+  }
+
+  _pushFarmUndo() {
+    const fl = this._ensureFarmLayout();
+    fl.undoStack.push(cloneList(fl.buildings));
+    if (fl.undoStack.length > 20) fl.undoStack.shift();
+    fl.redoStack = [];
+  }
+
+  placeBuilding(typeId, x, z, rot = 0) {
+    const def = BUILDING_MAP[typeId];
+    if (!def) return { ok: false, message: 'Jenis bangunan tidak dikenal.' };
+    if (this.state.coins < def.cost) {
+      return { ok: false, message: `Koin belum cukup untuk ${def.name} (butuh ${def.cost} koin).` };
+    }
+    const fl = this._ensureFarmLayout();
+    this._pushFarmUndo();
+    this.state.coins -= def.cost;
+    const entry = {
+      uid: `bld_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      typeId,
+      x: Number(x.toFixed(2)),
+      z: Number(z.toFixed(2)),
+      rot: Number(rot) || 0
+    };
+    fl.buildings.push(entry);
+    this.addXP(18);
+    this.logJournal(`Membangun ${def.name} di lahan peternakan!`, 'good');
+    audio.play('build_place');
+    this.save();
+    this._emit();
+    return { ok: true, building: entry, message: `${def.name} berhasil dibangun!` };
+  }
+
+  moveBuilding(uid, x, z, rot = null) {
+    const fl = this._ensureFarmLayout();
+    const target = fl.buildings.find((b) => b.uid === uid);
+    if (!target) return { ok: false, message: 'Bangunan tidak ditemukan.' };
+    this._pushFarmUndo();
+    target.x = Number(x.toFixed(2));
+    target.z = Number(z.toFixed(2));
+    if (rot !== null && rot !== undefined) target.rot = Number(rot) || 0;
+    audio.play('build_place');
+    this.save();
+    this._emit();
+    return { ok: true, building: target, message: 'Posisi bangunan diperbarui.' };
+  }
+
+  removeBuilding(uid) {
+    const fl = this._ensureFarmLayout();
+    const idx = fl.buildings.findIndex((b) => b.uid === uid);
+    if (idx === -1) return { ok: false, message: 'Bangunan tidak ditemukan.' };
+    const b = fl.buildings[idx];
+    const homeCount = fl.buildings.filter((item) => item.typeId === 'rumah_utama').length;
+    if (b.typeId === 'rumah_utama' && homeCount <= 1) {
+      return { ok: false, message: 'Rumah Utama terakhir tidak dapat dihapus, hanya bisa dipindahkan.' };
+    }
+    this._pushFarmUndo();
+    const def = BUILDING_MAP[b.typeId];
+    const refund = Math.round((def?.cost || 20) * 0.6);
+    fl.buildings.splice(idx, 1);
+    this.state.coins += refund;
+    audio.play('build_remove');
+    this.logJournal(`Membongkar ${def?.name || 'bangunan'} (+${refund} koin kembali).`, 'info');
+    this.save();
+    this._emit();
+    return { ok: true, refund, message: `${def?.name || 'Bangunan'} dibongkar (+${refund} koin).` };
+  }
+
+  undoFarmBuild() {
+    const fl = this._ensureFarmLayout();
+    if (fl.undoStack.length === 0) return { ok: false, message: 'Belum ada riwayat Undo.' };
+    fl.redoStack.push(cloneList(fl.buildings));
+    fl.buildings = fl.undoStack.pop();
+    audio.play('build_rotate');
+    this.save();
+    this._emit();
+    return { ok: true, message: 'Perubahan bangunan dibatalkan (Undo).' };
+  }
+
+  redoFarmBuild() {
+    const fl = this._ensureFarmLayout();
+    if (fl.redoStack.length === 0) return { ok: false, message: 'Tidak ada aksi untuk Redo.' };
+    fl.undoStack.push(cloneList(fl.buildings));
+    fl.buildings = fl.redoStack.pop();
+    audio.play('build_rotate');
+    this.save();
+    this._emit();
+    return { ok: true, message: 'Perubahan bangunan diterapkan ulang (Redo).' };
+  }
+
+  _ensureHome() {
+    if (!this.state.home) this.state.home = defaultHomeState();
+    if (!Array.isArray(this.state.home.furniture)) this.state.home.furniture = defaultHomeState().furniture;
+    if (!Array.isArray(this.state.home.undoStack)) this.state.home.undoStack = [];
+    if (!Array.isArray(this.state.home.redoStack)) this.state.home.redoStack = [];
+    return this.state.home;
+  }
+
+  _pushHomeUndo() {
+    const h = this._ensureHome();
+    h.undoStack.push(cloneList(h.furniture));
+    if (h.undoStack.length > 20) h.undoStack.shift();
+    h.redoStack = [];
+  }
+
+  placeFurniture(typeId, x, z, rot = 0) {
+    const def = FURNITURE_MAP[typeId];
+    if (!def) return { ok: false, message: 'Furnitur tidak dikenal.' };
+    if (this.state.coins < def.cost) {
+      return { ok: false, message: `Koin belum cukup untuk ${def.name} (butuh ${def.cost} koin).` };
+    }
+    const h = this._ensureHome();
+    this._pushHomeUndo();
+    this.state.coins -= def.cost;
+    const entry = {
+      uid: `furn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      typeId,
+      x: Number(x.toFixed(2)),
+      z: Number(z.toFixed(2)),
+      rot: Number(rot) || 0
+    };
+    h.furniture.push(entry);
+    this.addXP(10);
+    audio.play('build_place');
+    this.logJournal(`Menambahkan ${def.name} ke dalam Rumah Utama.`, 'good');
+    this.save();
+    this._emit();
+    return { ok: true, furniture: entry, message: `${def.name} diletakkan di rumah!` };
+  }
+
+  moveFurniture(uid, x, z, rot = null) {
+    const h = this._ensureHome();
+    const target = h.furniture.find((f) => f.uid === uid);
+    if (!target) return { ok: false, message: 'Furnitur tidak ditemukan.' };
+    this._pushHomeUndo();
+    target.x = Number(x.toFixed(2));
+    target.z = Number(z.toFixed(2));
+    if (rot !== null && rot !== undefined) target.rot = Number(rot) || 0;
+    audio.play('build_place');
+    this.save();
+    this._emit();
+    return { ok: true, furniture: target, message: 'Posisi furnitur diperbarui.' };
+  }
+
+  removeFurniture(uid) {
+    const h = this._ensureHome();
+    const idx = h.furniture.findIndex((f) => f.uid === uid);
+    if (idx === -1) return { ok: false, message: 'Furnitur tidak ditemukan.' };
+    const f = h.furniture[idx];
+    const essential = ['tempat_tidur', 'kompor_dapur', 'rak_simpan'];
+    if (essential.includes(f.typeId) && h.furniture.filter((x) => x.typeId === f.typeId).length <= 1) {
+      return { ok: false, message: `${FURNITURE_MAP[f.typeId]?.name || 'Perabot'} utama tidak bisa dihapus, cukup dipindahkan.` };
+    }
+    this._pushHomeUndo();
+    const def = FURNITURE_MAP[f.typeId];
+    const refund = Math.round((def?.cost || 12) * 0.6);
+    h.furniture.splice(idx, 1);
+    this.state.coins += refund;
+    audio.play('build_remove');
+    this.save();
+    this._emit();
+    return { ok: true, refund, message: `${def?.name || 'Furnitur'} dihapus (+${refund} koin).` };
+  }
+
+  undoHomeBuild() {
+    const h = this._ensureHome();
+    if (h.undoStack.length === 0) return { ok: false, message: 'Belum ada riwayat Undo.' };
+    h.redoStack.push(cloneList(h.furniture));
+    h.furniture = h.undoStack.pop();
+    audio.play('build_rotate');
+    this.save();
+    this._emit();
+    return { ok: true, message: 'Tata ruang dibatalkan (Undo).' };
+  }
+
+  redoHomeBuild() {
+    const h = this._ensureHome();
+    if (h.redoStack.length === 0) return { ok: false, message: 'Tidak ada aksi untuk Redo.' };
+    h.undoStack.push(cloneList(h.furniture));
+    h.furniture = h.redoStack.pop();
+    audio.play('build_rotate');
+    this.save();
+    this._emit();
+    return { ok: true, message: 'Tata ruang diterapkan ulang (Redo).' };
+  }
+
+  applyDesignTheme(themeId) {
+    const theme = DESIGN_THEMES.find((t) => t.id === themeId);
+    if (!theme) return { ok: false, message: 'Tema tidak ditemukan.' };
+    const h = this._ensureHome();
+    Object.assign(h, { theme: theme.id, ...theme.style });
+    audio.play('build_rotate');
+    this.logJournal(`Mengganti tema rumah menjadi ${theme.name}.`, 'info');
+    this.save();
+    this._emit();
+    return { ok: true, theme, message: `Tema rumah berubah ke ${theme.name}!` };
+  }
+
+  updateHomeStyle(partial = {}) {
+    const h = this._ensureHome();
+    const allowed = ['wallColor', 'floorStyle', 'roofColor', 'doorColor', 'windowStyle', 'rugColor', 'lampWarmth'];
+    allowed.forEach((k) => {
+      if (partial[k] !== undefined) h[k] = partial[k];
+    });
+    audio.play('click');
+    this.save();
+    this._emit();
+    return { ok: true, message: 'Tampilan rumah diperbarui.' };
+  }
+
+  startCooking(recipeId) {
+    const recipe = COOKING_MAP[recipeId];
+    if (!recipe) return { ok: false, message: 'Resep tidak ditemukan.' };
+    if (!Array.isArray(this.state.cookingQueue)) this.state.cookingQueue = [];
+    // Check ingredients from inventory + homeStorage
+    const plan = [];
+    for (const req of recipe.inputs) {
+      let chosen = null;
+      let totalHave = 0;
+      for (const id of req.anyOf) {
+        const invQ = this.state.inventory[id] || 0;
+        if (invQ >= req.qty && !chosen) chosen = id;
+        totalHave += invQ;
+      }
+      if (!chosen) {
+        return { ok: false, message: `Bahan kurang: butuh ${req.label} di Tas.` };
+      }
+      plan.push({ id: chosen, qty: req.qty });
+    }
+    plan.forEach(({ id, qty }) => {
+      this.state.inventory[id] = Math.max(0, (this.state.inventory[id] || 0) - qty);
+    });
+    const job = {
+      id: `cook_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 4)}`,
+      recipeId: recipe.id,
+      outputId: recipe.outputId,
+      name: recipe.name,
+      icon: recipe.icon,
+      duration: recipe.duration || 5,
+      progress: 0,
+      ready: false,
+      xp: recipe.xp || 16
+    };
+    this.state.cookingQueue.push(job);
+    const sfx = recipe.id.includes('sup') || recipe.id.includes('susu') ? 'cook_boil' : 'cook_sizzle';
+    audio.play(sfx);
+    this.save();
+    this._emit();
+    return { ok: true, job, message: `Memasak ${recipe.name}...` };
+  }
+
+  collectCookedMeal(jobId) {
+    if (!Array.isArray(this.state.cookingQueue)) return { ok: false, message: 'Tidak ada masakan.' };
+    const idx = this.state.cookingQueue.findIndex((j) => j.id === jobId);
+    if (idx === -1) return { ok: false, message: 'Masakan tidak ditemukan.' };
+    const job = this.state.cookingQueue[idx];
+    if (!job.ready) return { ok: false, message: `${job.name} masih dimasak.` };
+    this.state.cookingQueue.splice(idx, 1);
+    this.state.inventory[job.outputId] = (this.state.inventory[job.outputId] || 0) + 1;
+    this.addXP(job.xp || 16);
+    audio.play('harvest');
+    this.logJournal(`Mengambil hasil masakan: ${job.name}!`, 'good');
+    this.save();
+    this._emit();
+    return { ok: true, outputId: job.outputId, message: `${job.name} masuk ke Tas!` };
+  }
+
+  eatFood(foodId) {
+    const qty = this.state.inventory[foodId] || 0;
+    const prod = PRODUCT_MAP[foodId];
+    if (!prod || !prod.energyRestore) return { ok: false, message: 'Bukan makanan siap santap.' };
+    if (qty <= 0) return { ok: false, message: 'Stok makanan habis.' };
+    this.state.inventory[foodId] -= 1;
+    this.state.playerEnergy = clamp((this.state.playerEnergy ?? 100) + prod.energyRestore, 0, 100);
+    audio.play('feed');
+    this.logJournal(`Menikmati ${prod.name}! Energi Peternak +${prod.energyRestore}.`, 'good');
+    this.save();
+    this._emit();
+    return { ok: true, energy: this.state.playerEnergy, message: `Lezat! Energi Peternak +${prod.energyRestore} (${Math.round(this.state.playerEnergy)}%).` };
+  }
+
+  buyGrocery(itemId, qty = 1) {
+    const g = MARKET_GROCERIES.find((x) => x.id === itemId);
+    if (!g) return { ok: false, message: 'Bahan pasar tidak ditemukan.' };
+    const total = g.cost * qty;
+    if (this.state.coins < total) return { ok: false, message: 'Koin belum cukup.' };
+    this.state.coins -= total;
+    this.state.inventory[itemId] = (this.state.inventory[itemId] || 0) + qty;
+    audio.play('coin');
+    this.save();
+    this._emit();
+    return { ok: true, message: `Membeli ${qty}x ${g.name}!` };
+  }
+
+  depositToStorage(itemId, qty = 1) {
+    const have = this.state.inventory[itemId] || 0;
+    const move = Math.min(have, Math.max(1, qty));
+    if (move <= 0) return { ok: false, message: 'Barang tidak ada di Tas.' };
+    this.state.inventory[itemId] = have - move;
+    this.state.homeStorage[itemId] = (this.state.homeStorage[itemId] || 0) + move;
+    audio.play('pickup');
+    this.save();
+    this._emit();
+    return { ok: true, message: `Menyimpan ${move}x barang ke Penyimpanan Rumah.` };
+  }
+
+  withdrawFromStorage(itemId, qty = 1) {
+    const have = this.state.homeStorage[itemId] || 0;
+    const move = Math.min(have, Math.max(1, qty));
+    if (move <= 0) return { ok: false, message: 'Barang tidak ada di Penyimpanan.' };
+    this.state.homeStorage[itemId] = have - move;
+    if (this.state.homeStorage[itemId] <= 0) delete this.state.homeStorage[itemId];
+    this.state.inventory[itemId] = (this.state.inventory[itemId] || 0) + move;
+    audio.play('pickup');
+    this.save();
+    this._emit();
+    return { ok: true, message: `Mengambil ${move}x barang ke Tas.` };
+  }
+
+  sleepInBed() {
+    this.state.day += 1;
+    this.state.dayProgress = 0.03; // Pagi cerah ~06:20
+    this.state.playerEnergy = 100;
+    const wState = this.state.world;
+    const newSeasonIdx = Math.floor((this.state.day - 1) / 5) % SEASONS.length;
+    wState.seasonIndex = newSeasonIdx;
+    const season = SEASONS[newSeasonIdx] || SEASONS[0];
+    wState.weather = pickWeightedWeather(season, wState.currentRegion);
+    wState.weatherTimer = 60;
+    // Pulihkan sedikit energi hewan saat malam berlalu
+    this.state.animals.forEach((a) => {
+      if (a.status !== 'dead') {
+        a.energy = clamp((a.energy || 70) + 45);
+        a.comfort = clamp((a.comfort || 70) + 12);
+      }
+    });
+    // Percepat tanaman yang sudah disiram sedikit saat malam berganti
+    (this.state.plots || []).forEach((p) => {
+      if (p.state === 'planted' && p.cropId && p.watered) {
+        p.growth = Math.min(1, p.growth + 0.35);
+        if (p.growth >= 1) p.state = 'ready';
+      }
+    });
+    this.logJournal(`Peternak tidur nyenyak. Selamat pagi Hari ke-${this.state.day}! Energi pulih 100%.`, 'good');
+    audio.play('sleep_chime');
+    if (this.callbacks.onWeatherChange) this.callbacks.onWeatherChange(wState.weather);
+    if (this.callbacks.onSleepMorning) this.callbacks.onSleepMorning(this.state.day);
+    this.save();
+    this._emit();
+    return { ok: true, day: this.state.day, energy: 100, message: `Selamat pagi Hari ke-${this.state.day}! Energi pulih 100%.` };
+  }
+
+  freshenUpInBath() {
+    this.state.playerEnergy = clamp((this.state.playerEnergy ?? 100) + 30, 0, 100);
+    audio.play('water');
+    this.logJournal('Peternak membersihkan diri di kamar mandi (+30 energi).', 'info');
+    this.save();
+    this._emit();
+    return { ok: true, energy: this.state.playerEnergy, message: `Segar kembali! Energi +30 (${Math.round(this.state.playerEnergy)}%).` };
   }
 }

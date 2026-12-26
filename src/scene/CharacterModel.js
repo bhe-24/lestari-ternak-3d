@@ -550,7 +550,11 @@ export function updateCharacterAnimation(mesh, state, dt, elapsed) {
     jumpY = 0,
     action = 'none',
     justLanded = false,
-    expression = null
+    expression = null,
+    swimming = false,
+    sitting = false,
+    sleeping = false,
+    speaking = false
   } = state;
 
   const moving = speedRatio > 0.06;
@@ -559,18 +563,30 @@ export function updateCharacterAnimation(mesh, state, dt, elapsed) {
   u.squashY = damp(u.squashY, 1, 11, dt);
 
   // Smooth crouch transition (manual toggle or crouch-farming actions)
-  const wantCrouch = (crouching || action === 'crouch' || action === 'farm' || action === 'tend') && !airborne ? 1 : 0;
+  const wantCrouch = !swimming && !sitting && !sleeping && (crouching || action === 'crouch' || action === 'farm' || action === 'tend') && !airborne ? 1 : 0;
   u.curCrouch = damp(u.curCrouch || 0, wantCrouch, 10, dt);
   const cAmt = u.curCrouch;
 
-  // Dynamic facial expression switching & blinking
-  const expr = expression || u.defaultExpression || 'senang';
+  // Dynamic facial expression switching, lip-sync & blinking
+  const expr = sleeping ? 'mengantuk' : (expression || u.defaultExpression || 'senang');
   if (u.mouthNeutral) {
-    u.mouthNeutral.visible = expr === 'netral' || expr === 'fokus' || expr === 'mengantuk';
-    u.mouthHappy.visible = expr === 'senang';
-    u.mouthOpen.visible = expr === 'semangat';
-    u.mouthSurprised.visible = expr === 'kaget';
-    u.mouthWorried.visible = expr === 'cemas';
+    const lipPulse = speaking ? Math.sin(elapsed * 18.0) > -0.1 : false;
+    if (speaking && lipPulse) {
+      u.mouthNeutral.visible = false;
+      u.mouthHappy.visible = false;
+      u.mouthOpen.visible = true;
+      u.mouthSurprised.visible = false;
+      u.mouthWorried.visible = false;
+      const sy = 0.72 + Math.abs(Math.sin(elapsed * 16.0)) * 0.45;
+      u.mouthOpen.scale.set(0.95, sy, 1);
+    } else {
+      u.mouthOpen.scale.set(1, 1, 1);
+      u.mouthNeutral.visible = expr === 'netral' || expr === 'fokus' || expr === 'mengantuk';
+      u.mouthHappy.visible = expr === 'senang';
+      u.mouthOpen.visible = expr === 'semangat';
+      u.mouthSurprised.visible = expr === 'kaget';
+      u.mouthWorried.visible = expr === 'cemas';
+    }
   }
 
   let browY = 0.236;
@@ -600,27 +616,31 @@ export function updateCharacterAnimation(mesh, state, dt, elapsed) {
     u.blinkTimer = 2.8 + Math.random() * 2.6;
   }
   if (u.blinkDur > 0) u.blinkDur -= dt;
-  const lidTarget = u.blinkDur > 0 ? 1.0 : expr === 'mengantuk' ? 0.56 : 0.02;
+  const lidTarget = sleeping ? 1.0 : u.blinkDur > 0 ? 1.0 : expr === 'mengantuk' ? 0.56 : 0.02;
   if (u.eyelidL && u.eyelidR) {
     u.eyelidL.scale.y = damp(u.eyelidL.scale.y, lidTarget, 22, dt);
     u.eyelidR.scale.y = damp(u.eyelidR.scale.y, lidTarget, 22, dt);
   }
 
   // Locomotion cycle
-  const isSit = action === 'sit' && !moving && !airborne;
+  const isSit = (sitting || action === 'sit') && !moving && !airborne && !swimming && !sleeping;
   if (moving && !airborne) {
-    const tempo = running ? 13.5 : cAmt > 0.4 ? 6.2 : 4.5 + speedRatio * 6.8;
+    const tempo = swimming ? 6.8 : running ? 13.5 : cAmt > 0.4 ? 6.2 : 4.5 + speedRatio * 6.8;
     u.walkCycle += dt * tempo;
   }
 
   const slopeBoost = moving && slope > 0.05 ? 1.15 : 1.0;
   const stride = moving && !airborne ? (running ? 0.82 : cAmt > 0.4 ? 0.42 : 0.56) * speedRatio * slopeBoost : 0;
   const legSwing = Math.sin(u.walkCycle) * stride;
-  const bob = isSit
-    ? Math.sin(elapsed * 1.6) * 0.01
-    : moving && !airborne
-      ? Math.abs(Math.sin(u.walkCycle)) * (running ? 0.12 : cAmt > 0.4 ? 0.045 : 0.075) * speedRatio
-      : Math.sin(elapsed * 2.2) * 0.015;
+  const bob = sleeping
+    ? Math.sin(elapsed * 1.4) * 0.015
+    : swimming
+      ? Math.sin(elapsed * 3.8) * 0.06
+      : isSit
+        ? Math.sin(elapsed * 1.6) * 0.01
+        : moving && !airborne
+          ? Math.abs(Math.sin(u.walkCycle)) * (running ? 0.12 : cAmt > 0.4 ? 0.045 : 0.075) * speedRatio
+          : Math.sin(elapsed * 2.2) * 0.015;
 
   const slopeLean = moving && !airborne && slope > 0.04 ? Math.min(0.24, slope * 0.55) : 0;
   let lean = airborne ? -0.1 : moving ? (running ? 0.2 : 0.085) * speedRatio + slopeLean : 0;
@@ -633,7 +653,24 @@ export function updateCharacterAnimation(mesh, state, dt, elapsed) {
   let targetHeadX = moving ? -0.04 : Math.sin(elapsed * 1.4) * 0.03;
   let bodyDrop = -0.27 * cAmt;
 
-  if (cAmt > 0.05 && !moving && !isSit) {
+  if (sleeping) {
+    bodyDrop = -0.46;
+    lean = -1.48;
+    targetLL = 0.06;
+    targetRL = -0.04;
+    targetLA = -0.22;
+    targetRA = -0.18;
+    targetHeadX = 0.08;
+  } else if (swimming) {
+    const stroke = elapsed * 5.2;
+    bodyDrop = -0.35;
+    lean = moving ? 0.85 : 0.35;
+    targetLA = -1.85 + Math.sin(stroke) * 0.95;
+    targetRA = -1.85 + Math.sin(stroke + Math.PI) * 0.95;
+    targetLL = Math.sin(stroke * 1.6) * 0.45;
+    targetRL = Math.sin(stroke * 1.6 + Math.PI) * 0.45;
+    targetHeadX = -0.42;
+  } else if (cAmt > 0.05 && !moving && !isSit) {
     targetLL = 0.42 * cAmt;
     targetRL = -0.24 * cAmt;
     targetLA = -0.35 * cAmt;
@@ -643,7 +680,7 @@ export function updateCharacterAnimation(mesh, state, dt, elapsed) {
     targetRA = -0.25 * cAmt + legSwing * 0.5;
   }
 
-  if (airborne) {
+  if (airborne && !swimming && !sleeping) {
     targetLL = -0.35;
     targetRL = 0.28;
     targetLA = -0.95;
